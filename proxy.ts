@@ -1,3 +1,4 @@
+import { NextResponse } from "next/server";
 import { clerkMiddleware } from "@clerk/nextjs/server";
 
 /**
@@ -15,8 +16,21 @@ function isPublic(pathname: string) {
  * afterwards (`redirect_url`). It is a convenience, not the security boundary:
  * `requireUserId()` in `lib/auth.ts` checks again wherever data is read or written.
  */
+/** The sign-in and sign-up forms; their SSO callbacks must stay reachable mid sign-in. */
+function isAuthForm(pathname: string) {
+  return /^\/sign-(in|up)\/?$/.test(pathname);
+}
+
 export default clerkMiddleware(async (auth, request) => {
-  if (isPublic(request.nextUrl.pathname)) return;
+  const { pathname } = request.nextUrl;
+
+  // Our own forms don't redirect a signed-in visitor (Clerk's prebuilt ones did), so we do.
+  if (isAuthForm(pathname)) {
+    const { isAuthenticated } = await auth();
+    if (isAuthenticated) return NextResponse.redirect(new URL("/", request.url));
+    return;
+  }
+  if (isPublic(pathname)) return;
 
   const { isAuthenticated, redirectToSignIn } = await auth();
   if (!isAuthenticated) return redirectToSignIn();
