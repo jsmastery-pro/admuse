@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
-    "check:auth": "node scripts/check-auth.mjs"
+    "check:auth": "node scripts/check-auth.mjs",
+    "prebuild": "node scripts/check-auth.mjs"
   },
   "dependencies": {
     "@clerk/nextjs": "7.10.10",

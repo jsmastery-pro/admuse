@@ -61,7 +61,7 @@ export function AuthShell({ photoSide, photo, caption, tag, title, subtitle, chi
 
   return (
     <main className="flex flex-1 flex-col xl:mt-12">
-      <CornerFrame size="lg" className="grid gap-5 p-3 lg:grid-cols-2">
+      <CornerFrame size="lg" className="grid gap-5 lg:grid-cols-2">
         {/* The left column gets its own brackets, so the divider between the columns is marked too. */}
         <CornerFrame size="lg" className={photoSide === "left" ? "hidden lg:block" : "flex flex-col"}>
           {left}
