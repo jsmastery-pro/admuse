@@ -11,16 +11,16 @@ function isPublic(pathname: string) {
   return PUBLIC_PATHS.some((path) => pathname === path || pathname.startsWith(`${path}/`));
 }
 
-/**
- * The optimistic gate: send signed-out visitors to sign-in early, and come back
- * afterwards (`redirect_url`). It is a convenience, not the security boundary:
- * `requireUserId()` in `lib/auth.ts` checks again wherever data is read or written.
- */
 /** The sign-in and sign-up forms; their SSO callbacks must stay reachable mid sign-in. */
 function isAuthForm(pathname: string) {
   return /^\/sign-(in|up)\/?$/.test(pathname);
 }
 
+/**
+ * The optimistic gate: send signed-out visitors to sign-in early, and come back
+ * afterwards (`redirect_url`). It is a convenience, not the security boundary:
+ * `requireUserId()` in `lib/auth.ts` checks again wherever data is read or written.
+ */
 export default clerkMiddleware(async (auth, request) => {
   const { pathname } = request.nextUrl;
 
