@@ -1,15 +1,16 @@
-import { connection } from "next/server";
-import { SAMPLE_USER_ID } from "@/lib/data/sample/store";
+import { auth } from "@clerk/nextjs/server";
 
 /**
  * Who is asking. First line of every page, layout, route handler and server action.
  *
- * PLACEHOLDER until the auth plan: there is no Clerk yet, so every request is the
- * sample user. It still waits for the request (`connection()`), like Clerk's
- * `auth()` will, so pages already have the Suspense boundaries the real check needs.
- * Replace the body with Clerk before any deployment.
+ * This is the real check; `proxy.ts` is only an early, optimistic redirect that can
+ * miss a path. Signed out, `auth.protect()` redirects a page to sign-in, answers a
+ * server action with 401 and a route handler with 404, before any data is read.
+ * `npm run check:auth` proves every server action and route handler calls it first.
+ *
+ * It reads the request, so callers render inside a Suspense boundary (Cache Components).
  */
 export async function requireUserId(): Promise<string> {
-  await connection();
-  return SAMPLE_USER_ID;
+  const { userId } = await auth.protect();
+  return userId;
 }

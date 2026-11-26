@@ -9,6 +9,7 @@ import { ChatListSkeleton } from "@/components/studio/skeletons";
 import { StudioPanel } from "@/components/studio/studio-panel";
 import { requireUserId } from "@/lib/auth";
 import { listChats } from "@/lib/data/chats";
+import { AccountMenu } from "../_components/account-menu";
 import { SiteHeader } from "../_components/site-header";
 
 async function RecentChats() {
@@ -44,6 +45,9 @@ export default function StudioLayout({ children }: LayoutProps<"/">) {
             </Suspense>
           </div>
           <Barcode value="ADMUSE-STUDIO-CHAT-HISTORY-2026" size="h-5 w-32" className="mt-4" />
+          <div className="mt-4 border-t border-line-soft pt-4">
+            <AccountMenu place="sidebar" />
+          </div>
         </StudioPanel>
 
         <nav aria-label="Chats" className="flex flex-col gap-3 xl:hidden">

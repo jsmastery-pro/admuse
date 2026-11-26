@@ -18,7 +18,7 @@ export async function getUsage(userId: string): Promise<Usage> {
   const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
 
   let used = 0;
-  for (const chat of sampleChats(now)) {
+  for (const chat of sampleChats(now, userId)) {
     if (chat.ownerId !== userId) continue;
     for (const message of chat.messages) {
       if (message.role !== "assistant" || message.createdAt < monthStart) continue;

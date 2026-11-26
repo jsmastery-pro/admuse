@@ -7,9 +7,11 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "check:auth": "node scripts/check-auth.mjs"
   },
   "dependencies": {
+    "@clerk/nextjs": "7.10.10",
     "lucide-react": "1.81.0",
     "next": "16.4.6",
     "react": "19.3.0",

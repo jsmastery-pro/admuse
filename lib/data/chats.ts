@@ -11,7 +11,7 @@ import { pause, sampleChats, UNREACHABLE_CHAT_ID } from "./sample/store";
 /** The user's chats, newest first. */
 export async function listChats(userId: string): Promise<ChatSummary[]> {
   await pause();
-  return sampleChats(new Date())
+  return sampleChats(new Date(), userId)
     .filter((chat) => chat.ownerId === userId)
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     .map((chat) => ({
@@ -27,7 +27,7 @@ export async function getChat(userId: string, chatId: string): Promise<Chat | nu
   await pause();
   if (chatId === UNREACHABLE_CHAT_ID) throw new Error("Sample data: the database is unreachable.");
 
-  const chat = sampleChats(new Date()).find((c) => c.id === chatId && c.ownerId === userId);
+  const chat = sampleChats(new Date(), userId).find((c) => c.id === chatId && c.ownerId === userId);
   if (!chat) return null;
   return { id: chat.id, title: chat.title, selectedAdId: chat.selectedAdId, messages: chat.messages };
 }

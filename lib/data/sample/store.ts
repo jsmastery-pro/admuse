@@ -8,7 +8,7 @@
  *   chat_headphones  2 waiting
  *   chat_skincare    1 done, 1 failed
  *   chat_coffee      2 done
- *   chat_other       belongs to another user: must 404 for the sample user
+ *   chat_other       belongs to another user: must 404 for whoever is signed in
  *   chat_unreachable throws, to show the error state
  *
  * Times are relative to the request, so the screen always reads like the design:
@@ -17,7 +17,6 @@
 import type { Ad, AdStatus, AssistantMessage, Chat, Message, UserMessage } from "../types";
 import { products, results, sampleFormats } from "./photos";
 
-export const SAMPLE_USER_ID = "user_sample";
 export const OTHER_USER_ID = "user_other";
 
 /** Asking for this chat id throws, as an unreachable database would. */
@@ -40,8 +39,13 @@ function ad(id: string, status: AdStatus, result?: { id: string; alt: string }):
   };
 }
 
-/** Every sample chat, built for the moment `now`. */
-export function sampleChats(now: Date): SampleChat[] {
+/**
+ * Every sample chat, built for the moment `now`, owned by `viewerId`.
+ *
+ * Clerk ids are real (plan 03), so the sample chats belong to whoever asks;
+ * only `chat_other` stays someone else's, to keep "not yours = not found" testable.
+ */
+export function sampleChats(now: Date, viewerId: string): SampleChat[] {
   const at = (msAgo: number) => new Date(now.getTime() - msAgo).toISOString();
 
   const chat = (
@@ -70,7 +74,7 @@ export function sampleChats(now: Date): SampleChat[] {
   };
 
   return [
-    chat("chat_headphones", SAMPLE_USER_ID, "Headphone Ad", 1 * MINUTE, null, [
+    chat("chat_headphones", viewerId, "Headphone Ad", 1 * MINUTE, null, [
       {
         id: "msg_h1",
         role: "user",
@@ -82,7 +86,7 @@ export function sampleChats(now: Date): SampleChat[] {
       { id: "msg_h2", role: "assistant", minutesIn: 0, ads: [ad("ad_h1", "queued"), ad("ad_h2", "queued")] },
     ]),
 
-    chat("chat_sneaker", SAMPLE_USER_ID, "Sneaker Launch", 2 * MINUTE, null, [
+    chat("chat_sneaker", viewerId, "Sneaker Launch", 2 * MINUTE, null, [
       {
         id: "msg_s1",
         role: "user",
@@ -94,7 +98,7 @@ export function sampleChats(now: Date): SampleChat[] {
       { id: "msg_s2", role: "assistant", minutesIn: 0, ads: [ad("ad_s1", "running"), ad("ad_s2", "running")] },
     ]),
 
-    chat("chat_perfume", SAMPLE_USER_ID, "Perfume Campaign", 12 * MINUTE, "ad_p3", [
+    chat("chat_perfume", viewerId, "Perfume Campaign", 12 * MINUTE, "ad_p3", [
       {
         id: "msg_p1",
         role: "user",
@@ -120,7 +124,7 @@ export function sampleChats(now: Date): SampleChat[] {
       { id: "msg_p4", role: "assistant", minutesIn: 3, ads: [ad("ad_p3", "succeeded", results.perfumePetals)] },
     ]),
 
-    chat("chat_skincare", SAMPLE_USER_ID, "Skincare Product", 32 * DAY, "ad_k1", [
+    chat("chat_skincare", viewerId, "Skincare Product", 32 * DAY, "ad_k1", [
       {
         id: "msg_k1",
         role: "user",
@@ -137,7 +141,7 @@ export function sampleChats(now: Date): SampleChat[] {
       },
     ]),
 
-    chat("chat_coffee", SAMPLE_USER_ID, "Coffee Brand", 35 * DAY, null, [
+    chat("chat_coffee", viewerId, "Coffee Brand", 35 * DAY, null, [
       {
         id: "msg_c1",
         role: "user",

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowRight, MessageCircle, UserRound, Zap } from "lucide-react";
+import { ArrowRight, Box, MessageCircle, Tag, UserRound, Zap } from "lucide-react";
 import { cx } from "@/lib/cx";
 import { Logo } from "./logo";
 import { focusRing } from "./styles";
@@ -10,12 +10,20 @@ const LINKS = [
   { key: "profile", href: "/profile", label: "Profile", icon: UserRound },
 ] as const;
 
+/** For signed-out visitors (sign-in, sign-up): the two places they can go, as drawn. */
+const PUBLIC_LINKS = [
+  { key: "studio", href: "/", label: "Studio", icon: Box },
+  { key: "pricing", href: "/pricing", label: "Pricing", icon: Tag },
+] as const;
+
 export type HeaderSection = (typeof LINKS)[number]["key"];
 
 type AppHeaderProps = {
+  /** `app` for signed-in screens; `public` for sign-in and sign-up. */
+  variant?: "app" | "public";
   /** Which link is the current page. */
   active?: HeaderSection;
-  /** Right side: notifications, the user menu (later Clerk's <UserButton />). */
+  /** Right side: the usage pill and, below 1280 px, the account menu. */
   actions?: React.ReactNode;
   className?: string;
 };
@@ -24,7 +32,8 @@ type AppHeaderProps = {
  * The top bar. From 1280 px: logo, links, actions in one row.
  * Narrower: logo and actions on top, links in a row underneath.
  */
-export function AppHeader({ active, actions, className }: AppHeaderProps) {
+export function AppHeader({ variant = "app", active, actions, className }: AppHeaderProps) {
+  const links = variant === "public" ? PUBLIC_LINKS : LINKS;
   return (
     <header
       className={cx(
@@ -39,7 +48,7 @@ export function AppHeader({ active, actions, className }: AppHeaderProps) {
 
       <nav aria-label="Main" className="order-last w-full xl:order-none xl:w-auto">
         <ul className="flex items-center justify-between gap-2 md:justify-start md:gap-12 xl:gap-16">
-          {LINKS.map(({ key, href, label, icon: Icon }) => {
+          {links.map(({ key, href, label, icon: Icon }) => {
             const isActive = active === key;
             return (
               <li key={key}>
@@ -65,7 +74,14 @@ export function AppHeader({ active, actions, className }: AppHeaderProps) {
         </ul>
       </nav>
 
-      {actions && <div className="flex items-center gap-2 md:gap-8">{actions}</div>}
+      {actions ? (
+        <div className="flex items-center gap-2 md:gap-8">{actions}</div>
+      ) : (
+        // Nothing on the right: an invisible twin of the logo keeps the links centred.
+        <span aria-hidden className="invisible hidden xl:block">
+          <Logo />
+        </span>
+      )}
     </header>
   );
 }

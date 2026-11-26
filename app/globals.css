@@ -1,3 +1,8 @@
+/*
+ * Clerk's styles live in their own layer (`cssLayerName: "clerk"` in app/layout.tsx),
+ * declared before Tailwind's utilities so our classes on Clerk elements win.
+ */
+@layer theme, base, clerk, components, utilities;
 @import "tailwindcss";
 
 /*
@@ -39,6 +44,8 @@
   --text-hero-sm--line-height: 0.95;
   --text-specimen: 136px;
   --text-specimen--line-height: 1;
+  --text-display: 64px;
+  --text-display--line-height: 1.05;
   --text-h1: 48px;
   --text-h1--line-height: 1.1;
   --text-h2: 24px;
@@ -47,6 +54,8 @@
   --text-logo--line-height: 1;
   --text-nav: 18px;
   --text-nav--line-height: 1;
+  --text-lead: 20px;
+  --text-lead--line-height: 1.4;
   --text-body: 16px;
   --text-body--line-height: 1.5;
   --text-sm: 14px;
