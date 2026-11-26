@@ -54,12 +54,15 @@ Never assume a version: read `package.json` and `npm ls`, then the docs for thos
 Each kind of data has one source of truth. Ask before moving a responsibility.
 
 - **Identity:** Clerk. Themed `<SignIn />`/`<SignUp />`. `proxy.ts` is the optimistic gate with an allow-list (`/sign-in`, `/sign-up`, `/pricing`); `requireUserId()` in `lib/auth.ts` is the real check, first line of every page, layout, route handler and server action. A thin `User` row (id = Clerk user id) is inserted with the first write, for foreign keys. Never copy email, name or plan.
+- **Identity until auth (plan 02):** `requireUserId()` awaits `connection()` and returns the sample user, so pages already have the Suspense the real check needs. Replace it with Clerk before any deployment.
 - **Plans:** Clerk Billing. Plans `free`, `pro`; Pro features `four_variations`, `hd_download`, `full_history`. `lib/entitlements.ts` is the only code that knows plan keys: it turns `has()` into numbers from `lib/plans.ts`. Everything else asks for entitlements.
 - **Data:** Postgres via Prisma 7, not MongoDB: the data is relational and credits need transactions, foreign keys and check constraints. Schema `prisma/schema.prisma`; migrations `prisma/migrations/` (committed, never edited once applied). One client in `lib/prisma.ts`. Queries live in `lib/data/`; every function takes `userId`. The agreed model is `docs/data-model.md`: change it only with the user, and with a migration.
+- **Sample data (plan 02):** until the database plan, `lib/data/` reads an in-memory store in `lib/data/sample/`. Components import only `lib/data/types.ts`, so the swap touches `lib/data/` alone; delete `sample/` with it.
 - **Images:** Cloudinary makes and stores every pixel. All calls in `lib/cloudinary/`; jobs only call its start, check and find. There is no fake image provider.
 - **Jobs:** `lib/jobs/` claims, starts, completes, fails and sweeps; from lesson 10 it also reserves (message first, then a conditional charge). The `Generation` table is the queue and the ledger. Jobs run in `after()` once the transaction commits and check Cloudinary every 2 s; the studio polls a narrow route per message every 2 s.
 - **Actions:** `lib/actions/` maps each pill to its provider call and credit cost.
 - **UI:** primitives in `components/ui/` (shared focus and disabled styles in `styles.ts`); tokens in `app/globals.css` (`@theme`). No raw colors, fonts or radii elsewhere.
+- **Studio UI (plan 02):** assistant messages are status text derived from ad statuses (`components/studio/status-line.ts`); there is no language model. Three columns and the single-row header start at `xl` (1280 px); below it the sidebar folds into a `<details>`.
 
 ## Design invariants
 
@@ -124,6 +127,9 @@ Designs arrive as images attached to the prompt. Pages match them: layout, spaci
 - **Stale dev CSS:** Turbopack's dev cache can serve an old `globals.css`. Delete `.next/dev` and restart `npm run dev`.
 - **Tailwind v4 focus rings:** `outline-none` sets the outline style to none and `outline-2` reuses it, so no ring shows. Add `outline-solid`, as `components/ui/styles.ts` does.
 - **Screenshots at 390 px:** headless Chrome clamps its window to 500 px. Emulate the viewport (DevTools `Emulation.setDeviceMetricsOverride`) and check `scrollWidth` equals the width.
+- **Streamed not-found:** behind Suspense (and params under Cache Components need it) `notFound()` keeps status 200 and Next adds `noindex`. Prove "not yours = not found" by comparing response bodies; route handlers can return a real 404.
+- **URL hooks in layouts:** `usePathname`/`useSelectedLayoutSegment` need a Suspense boundary on dynamic routes. Pass the active section from each layout instead (`app/(app)/_components/site-header.tsx`).
+- **Class overrides:** `cx()` joins classes, it doesn't merge them, so a caller's class can't reliably beat a component's own utility for the same property. Add a prop instead (`Button size`, `Barcode size`).
 
 ## How we build features
 
