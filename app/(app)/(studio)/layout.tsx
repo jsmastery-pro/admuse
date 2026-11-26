@@ -1,0 +1,66 @@
+import { Suspense } from "react";
+import Link from "next/link";
+import { ChevronDown, Plus } from "lucide-react";
+import { Barcode } from "@/components/ui/barcode";
+import { buttonStyles } from "@/components/ui/button";
+import { focusRing } from "@/components/ui/styles";
+import { ChatNav } from "@/components/studio/chat-nav";
+import { ChatListSkeleton } from "@/components/studio/skeletons";
+import { StudioPanel } from "@/components/studio/studio-panel";
+import { requireUserId } from "@/lib/auth";
+import { listChats } from "@/lib/data/chats";
+
+async function RecentChats() {
+  const userId = await requireUserId();
+  return <ChatNav chats={await listChats(userId)} />;
+}
+
+const newChat = (
+  <Link href="/" className={buttonStyles("ghost", "w-full")}>
+    <Plus aria-hidden className="size-5" strokeWidth={2} />
+    New chat
+  </Link>
+);
+
+const recentLabel = "font-display text-sm font-medium uppercase tracking-label text-ink-muted";
+
+/**
+ * The studio: chats on the left, the page (conversation + preview) beside them.
+ * Below 1024 px the sidebar folds into one row: New chat, and a native
+ * <details> that opens the same list (no JavaScript needed).
+ */
+export default function StudioLayout({ children }: LayoutProps<"/">) {
+  return (
+    <div className="grid gap-4 lg:min-h-0 lg:flex-1 lg:grid-cols-[20rem_1fr] lg:grid-rows-[minmax(0,1fr)]">
+      <StudioPanel label="Chats" className="hidden lg:block" innerClassName="flex flex-col">
+        {newChat}
+        <h2 className={`mt-8 border-b border-line-soft pb-3 ${recentLabel}`}>Recent</h2>
+        <div className="-mx-2 mt-2 min-h-0 flex-1 overflow-y-auto px-2">
+          <Suspense fallback={<ChatListSkeleton />}>
+            <RecentChats />
+          </Suspense>
+        </div>
+        <Barcode value="ADMUSE-STUDIO" className="mt-4 h-6 w-32" />
+      </StudioPanel>
+
+      <nav aria-label="Chats" className="flex flex-col gap-3 lg:hidden">
+        <div className="w-full sm:w-56">{newChat}</div>
+        <details className="group rounded-panel border border-line">
+          <summary
+            className={`flex cursor-pointer list-none items-center justify-between rounded-panel px-4 py-3 [&::-webkit-details-marker]:hidden ${recentLabel} ${focusRing}`}
+          >
+            Recent chats
+            <ChevronDown aria-hidden className="size-5 transition group-open:rotate-180" strokeWidth={1.75} />
+          </summary>
+          <div className="border-t border-line-soft px-2 pb-2">
+            <Suspense fallback={<ChatListSkeleton />}>
+              <RecentChats />
+            </Suspense>
+          </div>
+        </details>
+      </nav>
+
+      {children}
+    </div>
+  );
+}
