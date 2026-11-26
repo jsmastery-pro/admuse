@@ -1,6 +1,6 @@
 # 03 · Auth (Clerk sign-in, sign-up, gate and account menu)
 
-Status: approved
+Status: done
 
 <!-- review → approved → done, or dropped. Only the user approves. -->
 
@@ -133,14 +133,14 @@ Everything else maps to existing tokens: colors cream, ink, ink-muted, mint, min
 
 ## Steps
 
-- [ ] 1. Install and wire Clerk: `npx -y clerk@latest init` (keyless), review its diff, keep `@clerk/nextjs@7.10.10`, move keys to `.env`, add `.env.example` and its `.gitignore` exception. `ClerkProvider` inside `<body>` with `variables`, `options`, `localization`, `cssLayerName`; the layer order in `globals.css`; the two tokens. Read the installed types for `localization` and `UserButton`. (check: `npx -y clerk@latest doctor`, lint, typecheck)
-- [ ] 2. Clerk instance settings: `npx -y clerk@latest config pull`, then preview with `config patch --dry-run` and apply: email + password, Google, first and last name required, username and phone off. (check: `config pull` shows them. If the keyless app refuses changes until it's claimed, I stop and ask you to claim it.)
-- [ ] 3. Gate and real check: `proxy.ts` with the allow-list; `requireUserId()` on `auth.protect()`; the sample store follows the viewer. (check: `curl -sI /` → 307 to `/sign-in?redirect_url=…`; `curl -sI /pricing` → not redirected (404); `/sign-in` → 200)
-- [ ] 4. Auth pages: `app/(auth)/layout.tsx`, `sign-in/[[...sign-in]]/page.tsx`, `sign-up/[[...sign-up]]/page.tsx` (each Clerk component in Suspense); `components/auth/{auth-shell,appearance,photos}.ts(x)`; `AppHeader variant="public"`; pick and check the two photos. (check: both pages render; screenshots at 1440 and 390)
-- [ ] 5. Account menu: `app/(app)/_components/account-menu.tsx` in the sidebar (from `xl`) and the header (below `xl`); placeholder avatar removed. (check: signed in as the test user, the menu shows the name; Sign out lands on `/sign-in`)
-- [ ] 6. `npm run check:auth`: `scripts/check-auth.mjs` and the `package.json` script. (check: passes on the repo; a throwaway `"use server"` file without `requireUserId()` makes it fail, then is deleted)
-- [ ] 7. Compare both pages and the sidebar with the designs at 1440 px and 390 px, list differences, fix, repeat. (check: screenshots and the difference list in Result)
-- [ ] 8. Full verification and close-out.
+- [x] 1. Install and wire Clerk: `npx -y clerk@latest init` (keyless), review its diff, keep `@clerk/nextjs@7.10.10`, move keys to `.env`, add `.env.example` and its `.gitignore` exception. `ClerkProvider` inside `<body>` with `variables`, `options`, `localization`, `cssLayerName`; the layer order in `globals.css`; the two tokens. Read the installed types for `localization` and `UserButton`. (check: `npx -y clerk@latest doctor`, lint, typecheck)
+- [x] 2. Clerk instance settings: `npx -y clerk@latest config pull`, then preview with `config patch --dry-run` and apply: email + password, Google, first and last name required, username and phone off. (check: `config pull` shows them. If the keyless app refuses changes until it's claimed, I stop and ask you to claim it.)
+- [x] 3. Gate and real check: `proxy.ts` with the allow-list; `requireUserId()` on `auth.protect()`; the sample store follows the viewer. (check: `curl -sI /` → 307 to `/sign-in?redirect_url=…`; `curl -sI /pricing` → not redirected (404); `/sign-in` → 200)
+- [x] 4. Auth pages: `app/(auth)/layout.tsx`, `sign-in/[[...sign-in]]/page.tsx`, `sign-up/[[...sign-up]]/page.tsx` (each Clerk component in Suspense); `components/auth/{auth-shell,appearance,photos}.ts(x)`; `AppHeader variant="public"`; pick and check the two photos. (check: both pages render; screenshots at 1440 and 390)
+- [x] 5. Account menu: `app/(app)/_components/account-menu.tsx` in the sidebar (from `xl`) and the header (below `xl`); placeholder avatar removed. (check: signed in as the test user, the menu shows the name; Sign out lands on `/sign-in`)
+- [x] 6. `npm run check:auth`: `scripts/check-auth.mjs` and the `package.json` script. (check: passes on the repo; a throwaway `"use server"` file without `requireUserId()` makes it fail, then is deleted)
+- [x] 7. Compare both pages and the sidebar with the designs at 1440 px and 390 px, list differences, fix, repeat. (check: screenshots and the difference list in Result)
+- [x] 8. Full verification and close-out.
 
 ## Files
 
@@ -187,4 +187,53 @@ Everything else maps to existing tokens: colors cream, ink, ink-muted, mint, min
 
 ## Result
 
+Shipped as planned, in three commits (`22cd72f` plan, `59f1eec` steps 1–6, `42b51f4` design fixes). Steps 3–6 went into one commit, not one each: `git add -A` picked them up together.
+
+**What shipped**
+- `@clerk/nextjs@7.10.10`. Keyless dev app from `clerk init`, claimed by the user, renamed "AdMuse" (Platform API `PATCH /platform/applications/{id}`; it shows in verification emails). First and last name made required with `clerk config patch` (dry run first). Email + password and Google were already on.
+- `proxy.ts`: an allow-list with a private default. `requireUserId()` = `(await auth.protect()).userId`. The sample chats follow the viewer; `chat_other` stays someone else's.
+- `/sign-in` and `/sign-up` in `app/(auth)/`, Clerk's components inside `AuthShell`. `AppHeader variant="public"`. `AccountMenu` (Clerk `UserButton`): sidebar from 1280 px, header below.
+- `npm run check:auth`, also run as `prebuild`, so `npm run build` fails when an action forgets the check. That's what the Goal promised; the Steps had only listed the script.
+- Tokens `text-display` (64/1.05) and `text-lead` (20/1.4).
+
+**Different from the plan**
+- **Keys:** `init` wrote `.env.local`. I renamed it to `.env` without reading it, and claiming the app kept the same keys.
+- **Clerk's hidden wrappers:** the gap between fields and the gap between label row and input sit on unkeyed `cl-internal-*` divs. They're reached from keyed parents (`form: "[&>div]:gap-4"`, `formField: "[&>div]:gap-0"`). The arrow after "Continue" has a stable class (`cl-buttonArrowIcon`) but no element key, so it's hidden from `formButtonPrimary`.
+- **Testing ran on `next start` (port 3005), not the dev server.** The user's dev server on 3001 had been running since before this plan. Turbopack served the old header, the old CSS and, most importantly, the old placeholder `requireUserId()`. The proof below shows why that matters.
+- **Sign-in is two steps** (email, then password) and Clerk's new-device check adds an email code (`client-trust`). Clerk's header stays on those later steps.
+
+**Verification**
+- lint, typecheck, build (with `prebuild` check), `check:auth`, `clerk doctor`: pass.
+- Signed out (production build): `/`, `/c/chat_perfume`, `/design-system` → 307 `/sign-in?redirect_url=…`; `/pricing` → 404; `/sign-in`, `/sign-up` → 200.
+- **The principle, with `/` added to the allow-list (uncommitted, reverted):**
+  - production build: 200 with `NEXT_REDIRECT` to sign-in, 0 chat titles in the body;
+  - the stale dev server: the chat list *was* in the body. It was still running the old placeholder that returned the sample user for everyone. A stale process is a real way to run old auth code.
+- `check:auth` on a throwaway `"use server"` file: `forgetsTheCheck` named, exit 1; `checksFirst` passes. File deleted.
+- Browser as `admuse+clerk_test@example.com` (Ada Muse):
+  - the sign-in flow returns to `/c/chat_perfume`;
+  - the menu is in the sidebar at 1440 (header trigger width 0) and in the header at 390 (40 px, sidebar 0);
+  - Manage account / Sign out → `/sign-in`, then `/c/chat_perfume` redirects again;
+  - `/c/chat_other` and `/c/does-not-exist` bodies are equal (41,157 characters each, scripts stripped), and nothing of `chat_other` leaks.
+- Google: the button lands on `accounts.google.com/v3/signin/identifier`.
+- `scrollWidth` = 390 on `/sign-in`, `/sign-up` and `/` at 390 px.
+
+**Photos (PLACEHOLDER, Unsplash):**
+- sign-up: `1792779575776-ed17670deddf` (mint headphones);
+- sign-in: `1594125311687-3b1b3eafa9f4` (clear unbranded bottle).
+
+Every candidate bottle closer to the design carried a brand name.
+
+**Known differences from the designs (accepted)**
+- Clerk's: no icons in the fields; "Continue" instead of "Sign In"/"Create account" (no per-flow key in the installed localization types); First + Last name, no Confirm password, no Remember me; sign-in asks for the password on a second step; "Forgot password?" sits above the password field on the right; a "Last used" badge; "Secured by Clerk" and "Development mode" in dev.
+- No Terms checkbox: there are no Terms or Privacy pages yet.
+- No bell (no data source).
+- The "SIGN IN"/"SIGN UP" tag is `Tag` md (32 px). The design draws it about 40 px.
+- The glass card reads darker over the sign-in photo than in the design, because that photo is darker.
+
+**Not caused by this plan:** two sample chat thumbnails showed as broken once under `next start`; both URLs return 200 directly (a passing optimizer hiccup).
+
+**One prompt that would have done this in one pass:** "Add Clerk from the designs with `<SignIn />`/`<SignUp />` inside our own frame and headline, themed with token variables on the provider and element classes per component. Hide Clerk's header only on the start step. Gate with a proxy allow-list, make `requireUserId()` `auth.protect()`, and enforce it with a check script run as `prebuild`. Put `UserButton` in the sidebar from 1280 px and in the header below. Verify on a fresh `next build && next start`, never on a dev server older than the change."
+
 ## What we learned
+
+A gate in front (the proxy) and a check at every door (`requireUserId()`) fail in different ways, so together they cover each other. We saw it here: with the proxy bypassed, the fresh code refused the request, while a dev server running yesterday's code leaked. A rule you can only remember ("check the user first") becomes a rule the build proves once a script reads the code for it, so the first server action that forgets fails before it ships.
