@@ -9,6 +9,8 @@ const TONES = {
 } as const;
 
 const SIZES = {
+  /** The sign-in and sign-up page tag (plan 04). */
+  lg: "h-10 px-5 text-nav",
   md: "h-8 px-4 text-sm",
   sm: "h-8 px-3 text-xs",
 } as const;

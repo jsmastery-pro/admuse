@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowRight, Box, MessageCircle, Tag, UserRound, Zap } from "lucide-react";
+import { ArrowRight, Bell, Box, MessageCircle, Tag, UserRound, Zap } from "lucide-react";
 import { cx } from "@/lib/cx";
 import { Logo } from "./logo";
 import { focusRing } from "./styles";
@@ -74,13 +74,11 @@ export function AppHeader({ variant = "app", active, actions, className }: AppHe
         </ul>
       </nav>
 
-      {actions ? (
-        <div className="flex items-center gap-2 md:gap-8">{actions}</div>
-      ) : (
-        // Nothing on the right: an invisible twin of the logo keeps the links centred.
-        <span aria-hidden className="invisible hidden xl:block">
-          <Logo />
-        </span>
+      {actions && <div className="flex items-center gap-2 md:gap-8">{actions}</div>}
+      {variant === "public" && (
+        // Drawn in the signed-out design. There are no notifications in v1, so it's an
+        // icon, not a button: hidden from screen readers and promising no action (plan 04).
+        <Bell aria-hidden className="size-6 text-ink md:size-7" strokeWidth={1.75} />
       )}
     </header>
   );

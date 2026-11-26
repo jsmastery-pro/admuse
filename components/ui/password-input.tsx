@@ -11,6 +11,8 @@ type PasswordInputProps = Omit<InputProps, "type" | "trailing">;
 export function PasswordInput({ icon = LockKeyhole, disabled, ...props }: PasswordInputProps) {
   const [shown, setShown] = useState(false);
   const Toggle = shown ? EyeOff : Eye;
+  // The auth pages' fields draw a 24 px eye; the rest of the kit uses 20 px.
+  const big = props.size === "field" || props.size === "field-xl";
 
   return (
     <Input
@@ -27,7 +29,7 @@ export function PasswordInput({ icon = LockKeyhole, disabled, ...props }: Passwo
           aria-pressed={shown}
           className={`inline-flex size-8 items-center justify-center rounded-full text-ink disabled:cursor-not-allowed ${focusRing}`}
         >
-          <Toggle aria-hidden className="size-5" strokeWidth={1.75} />
+          <Toggle aria-hidden className={big ? "size-6" : "size-5"} strokeWidth={1.75} />
         </button>
       }
     />

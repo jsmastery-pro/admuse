@@ -3,6 +3,20 @@ import type { LucideIcon } from "lucide-react";
 import { cx } from "@/lib/cx";
 import { focusRing } from "./styles";
 
+/**
+ * Heights, text and insets per size. `field` and `field-xl` are the standalone
+ * form pages' fields (sign-in, sign-up; plan 04): 18 px text, a 24 px icon 28 px
+ * in, text starting 88 px in, as the designs draw them.
+ */
+const SIZES = {
+  md: { input: "h-10 text-sm", icon: "left-4 size-5", withIcon: "pl-12", plain: "pl-4", trailing: "right-1", withTrailing: "pr-12" },
+  lg: { input: "h-12 text-body", icon: "left-4 size-5", withIcon: "pl-14", plain: "pl-4", trailing: "right-1", withTrailing: "pr-14" },
+  field: { input: "h-12 text-md", icon: "left-7 size-6", withIcon: "pl-22", plain: "pl-7", trailing: "right-4", withTrailing: "pr-16" },
+  "field-xl": { input: "h-14 text-md", icon: "left-7 size-6", withIcon: "pl-22", plain: "pl-7", trailing: "right-4", withTrailing: "pr-16" },
+} as const;
+
+export type InputSize = keyof typeof SIZES;
+
 export type InputProps = Omit<React.ComponentProps<"input">, "className" | "size"> & {
   /** Read by screen readers. The design shows placeholders only, so it's visually hidden. */
   label: string;
@@ -13,8 +27,10 @@ export type InputProps = Omit<React.ComponentProps<"input">, "className" | "size
   leading?: React.ReactNode;
   /** Something inside the right edge, e.g. a show-password button. */
   trailing?: React.ReactNode;
-  /** md (40 px) for forms, lg (48 px) for the studio composer. */
-  size?: "md" | "lg";
+  /** md (40 px) for forms, lg (48 px) for the studio composer, field / field-xl for the auth pages. */
+  size?: InputSize;
+  /** The typeface of the typed text and placeholder. The sign-in design uses the display face. */
+  face?: "sans" | "display";
   className?: string;
 };
 
@@ -25,6 +41,7 @@ export function Input({
   leading,
   trailing,
   size = "md",
+  face = "sans",
   className,
   id,
   ...props
@@ -32,6 +49,7 @@ export function Input({
   const autoId = useId();
   const inputId = id ?? autoId;
   const errorId = `${inputId}-error`;
+  const s = SIZES[size];
 
   return (
     <div className={className}>
@@ -43,7 +61,7 @@ export function Input({
         {Icon && !leading && (
           <Icon
             aria-hidden
-            className="pointer-events-none absolute left-4 top-1/2 size-5 -translate-y-1/2 text-ink"
+            className={cx("pointer-events-none absolute top-1/2 -translate-y-1/2 text-ink", s.icon)}
             strokeWidth={1.75}
           />
         )}
@@ -53,16 +71,17 @@ export function Input({
           aria-describedby={error ? errorId : undefined}
           className={cx(
             "w-full rounded-full border border-line bg-cream text-ink transition",
-            size === "lg" ? "h-12 text-body" : "h-10 text-sm",
+            s.input,
+            face === "display" ? "font-display" : "font-sans",
             "placeholder:text-ink-muted",
             "aria-invalid:border-danger disabled:cursor-not-allowed disabled:opacity-50",
             focusRing,
-            Icon || leading ? (size === "lg" ? "pl-14" : "pl-12") : "pl-4",
-            trailing ? (size === "lg" ? "pr-14" : "pr-12") : "pr-4",
+            Icon || leading ? s.withIcon : s.plain,
+            trailing ? s.withTrailing : "pr-4",
           )}
           {...props}
         />
-        {trailing && <div className="absolute right-1 top-1/2 -translate-y-1/2">{trailing}</div>}
+        {trailing && <div className={cx("absolute top-1/2 -translate-y-1/2", s.trailing)}>{trailing}</div>}
       </div>
       {error && (
         <p id={errorId} className="mt-1 px-4 text-xs text-danger">

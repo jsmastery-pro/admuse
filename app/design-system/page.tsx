@@ -15,6 +15,7 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  UserRound,
   Zap,
 } from "lucide-react";
 
@@ -184,6 +185,12 @@ export default function DesignSystemPage() {
             <Input label="Email address" icon={Mail} type="email" placeholder="Email address" />
             <PasswordInput label="Password" placeholder="Password" defaultValue="admuse26" autoComplete="off" />
             <Checkbox label="Remember me" defaultChecked />
+            {/* The sign-in and sign-up pages' sizes (plan 04). */}
+            <Tag tone="mint" size="lg" className="self-start">Sign in</Tag>
+            <Input label="Full name" icon={UserRound} size="field" placeholder="Full name" />
+            <PasswordInput label="Password" size="field-xl" face="display" placeholder="Password" autoComplete="off" />
+            <Checkbox size="lg" label="Remember me" defaultChecked />
+            <Button variant="primary" size="xl" className="w-full">Sign In</Button>
           </div>
         </Panel>
 

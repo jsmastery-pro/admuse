@@ -1,6 +1,6 @@
 # 04 · Auth forms that match the designs exactly
 
-Status: review
+Status: approved
 
 <!-- review → approved → done, or dropped. Only the user approves. -->
 

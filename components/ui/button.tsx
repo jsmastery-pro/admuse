@@ -15,10 +15,14 @@ const VARIANTS = {
 
 export type ButtonVariant = keyof typeof VARIANTS;
 
+const LABEL = "h-10 font-display text-sm font-semibold uppercase tracking-label";
+
 const SIZES = {
-  md: "px-6",
+  md: `${LABEL} px-6`,
   /** Tighter sides, for rows of several pills (the studio's action rows). */
-  sm: "px-4",
+  sm: `${LABEL} px-4`,
+  /** 56 px, sentence case in the body face: the sign-in and sign-up pages' buttons (plan 04). */
+  xl: "h-14 px-8 font-sans text-lead font-medium",
 } as const;
 
 export type ButtonSize = keyof typeof SIZES;
@@ -26,9 +30,8 @@ export type ButtonSize = keyof typeof SIZES;
 /** Classes for anything that should look like a button, e.g. a `<Link>`. */
 export function buttonStyles(variant: ButtonVariant = "secondary", className?: string, size: ButtonSize = "md") {
   return cx(
-    "inline-flex h-10 items-center justify-center gap-2 rounded-full border",
+    "inline-flex items-center justify-center gap-2 rounded-full border whitespace-nowrap",
     SIZES[size],
-    "font-display text-sm font-semibold uppercase tracking-label whitespace-nowrap",
     "transition not-disabled:active:translate-y-px",
     focusRing,
     disabledLook,
