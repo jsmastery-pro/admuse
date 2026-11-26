@@ -1,9 +1,158 @@
-<!-- BEGIN:nextjs-agent-rules -->
+# AdMuse
 
-## This is NOT the Next.js you know
+AI product ad studio. A signed-in user uploads a product photo, describes the ad, gets 2–4 variations from Cloudinary, refines one by chatting, adds a headline, resizes it to 1:1, 4:5 or 16:9 and downloads it. Every chat is saved. Free and Pro plans with monthly generation limits.
 
-This version has breaking changes — APIs, conventions, and file structure may all differ from your training data. Read the relevant guide in `node_modules/next/dist/docs/` (resolved from this file's directory; in monorepos the `next` package may not be visible from the repo root) before writing any code. Heed deprecation notices.
+This is a teaching project about building with AI and about system design. Keep code plain and readable, and when you make a design choice, name the principle and the trade-off.
 
-This block is written and re-added by `next dev` — verify at `node_modules/next/dist/server/lib/generate-agent-files.js`. Removing it from a diff only re-creates the uncommitted change; committing it with your work keeps the tree clean.
+This file is the project's memory: every decision that is still true. Each lasting choice is one line here with its reason; the full trade-off stays in the plan that made it. Plans in `prompts/` are history (`prompts/README.md` indexes them).
 
-<!-- END:nextjs-agent-rules -->
+## Product limits
+
+- Five screens: Sign in, Sign up, Studio (`/` for a new chat, `/c/[chatId]` for a saved one), Pricing, Profile. `/design-system` exists in development only.
+- Not in v1: landing page, gallery, campaigns, brand kits, teams, analytics, video, social publishing, canvas editors, queue services, Redis. If a request needs one, say so and ask.
+- The chat is the interface. No sliders, progress bars or editor panels: actions are pills, status is text ("Generating 2 ads · about 30 s").
+
+## Look
+
+- Cream backgrounds, ink type, a bold technical display face, a clean sans body, subtle mint and teal glows, yellow only for the main action. Rounded panels with thin dark borders, pill buttons, corner brackets, an occasional barcode.
+- Design-system tokens are the source of truth. Voice: short, plain, confident. Never invent testimonials, logos or usage numbers.
+
+## Commands
+
+```bash
+nvm use                                # Node 24 (.nvmrc); Prisma 7 refuses odd lines like 23
+npm run dev                            # http://localhost:3000
+npm run lint
+npm run typecheck                      # tsc --noEmit (add the script if missing)
+npm run build
+npx prisma migrate dev --name <what>   # create + apply a migration; commit it
+npx prisma generate                    # after any schema change
+npx prisma studio                      # browse the data
+npx prisma db seed                     # dev sample chats (lesson 5)
+npm run check:uploads                  # prove Cloudinary refuses unsigned and cross-user access (lesson 6)
+npm run setup:cloudinary               # create or fix the results upload preset (lesson 7)
+npm run check:provider                 # one real generation through the provider; asks first (lesson 7)
+npm run check:credits                  # prove double clicks, retries and races never overcharge, on the database (lesson 10)
+npm run sweep                          # resolve stuck jobs (lesson 12)
+npm run audit:credits                  # check the credit invariant (lesson 12)
+```
+
+## Docs first
+
+Never assume a version: read `package.json` and `npm ls`, then the docs for those versions.
+
+- **Next.js:** the bundled docs in `node_modules/next/dist/docs/`. Next.js 16 uses `proxy.ts`, not `middleware.ts`.
+- **Clerk:** the Clerk skills (`clerk`, `clerk-setup`, `clerk-nextjs-patterns`, `clerk-billing`) and the Clerk MCP.
+- **Cloudinary:** the Cloudinary plugin's MCP servers and skills (`cloudinary-docs`, `cloudinary-transformations`, `cloudinary-upload`, `cloudinary-next`). Image Generation: https://cloudinary.com/documentation/image_generation_api_reference
+- **Prisma / Postgres:** Prisma ORM 7 only (`prisma@7`, `@prisma/client@7`). Prisma 8 is a release candidate with a different API: never install `prisma@latest` or follow Prisma 8 docs (`contract.prisma`, `db.orm`). Use the `prisma-cli` and `prisma-client-api` skills, the Prisma MCP, Prisma's v7 Next.js guide, and the PostgreSQL docs for constraints, transactions and locking.
+- **Browser:** the Playwright MCP for screenshots.
+- When a skill and the installed package disagree, trust the package source.
+
+## Who owns what
+
+Each kind of data has one source of truth. Ask before moving a responsibility.
+
+- **Identity:** Clerk. Themed `<SignIn />`/`<SignUp />`. `proxy.ts` is the optimistic gate with an allow-list (`/sign-in`, `/sign-up`, `/pricing`); `requireUserId()` in `lib/auth.ts` is the real check, first line of every page, layout, route handler and server action. A thin `User` row (id = Clerk user id) is inserted with the first write, for foreign keys. Never copy email, name or plan.
+- **Plans:** Clerk Billing. Plans `free`, `pro`; Pro features `four_variations`, `hd_download`, `full_history`. `lib/entitlements.ts` is the only code that knows plan keys: it turns `has()` into numbers from `lib/plans.ts`. Everything else asks for entitlements.
+- **Data:** Postgres via Prisma 7, not MongoDB: the data is relational and credits need transactions, foreign keys and check constraints. Schema `prisma/schema.prisma`; migrations `prisma/migrations/` (committed, never edited once applied). One client in `lib/prisma.ts`. Queries live in `lib/data/`; every function takes `userId`. The agreed model is `docs/data-model.md`: change it only with the user, and with a migration.
+- **Images:** Cloudinary makes and stores every pixel. All calls in `lib/cloudinary/`; jobs only call its start, check and find. There is no fake image provider.
+- **Jobs:** `lib/jobs/` claims, starts, completes, fails and sweeps; from lesson 10 it also reserves (message first, then a conditional charge). The `Generation` table is the queue and the ledger. Jobs run in `after()` once the transaction commits and check Cloudinary every 2 s; the studio polls a narrow route per message every 2 s.
+- **Actions:** `lib/actions/` maps each pill to its provider call and credit cost.
+- **UI:** primitives in `components/ui/`; tokens in `app/globals.css` (`@theme`). No raw colors, fonts or radii elsewhere.
+
+## Design invariants
+
+Correctness rests on these. Never break one without asking; every plan says which it touches.
+
+1. **Ownership:** every read and write of user data filters by the caller's `userId`. Not yours and not found look the same: 404.
+2. **Credits move only in a transaction**, together with the job rows they pay for. Conditional increment (`used + cost <= limit`), never read-then-write.
+3. **Idempotency:** every paid job has a unique `idempotencyKey`. A repeat returns the existing job (catch P2002) and charges nothing.
+4. **Status moves forward only:** queued → running → succeeded | failed. Each transition is a compare-and-set (`updateMany` with the expected status); 0 rows means someone else did it. Failing refunds in the same transaction.
+5. **No transaction across a network call.** Transaction → external call → transaction.
+6. **Asset pixels are immutable.** Edits create a new `Asset` with `parentId`. Only cheap presentation data changes in place: `Chat.selectedAssetId` and an asset's headline.
+7. **Derive cheap, store expensive:** crops, headlines and formats are signed URLs; generative fill and upscale run once as jobs and are stored, at most one live job per source image and action.
+8. **Deterministic public IDs:** results live at `generations/<generationId>`, so a retry or the sweeper finds what already exists.
+9. **Validate at every boundary** with zod: actions, route handlers, provider responses, model output.
+10. **Every external call has a timeout.** Retry only idempotent calls; never re-send starting a paid task. An unknown start looks for its result until the deadline, then completes or refunds.
+
+## Cost safety
+
+- A **generation** is one AI-made image. Generate = 1 per variation; Edit, Background, Remove = 1; 16:9 fill = 1 (once per asset); headline, crop, download = 0. Limits (UTC calendar month): Free 10 and 2 variations; Pro 200 and 4.
+- Save every AI result as its own Cloudinary asset before doing anything else to it. Chained AI effects in one URL re-run and re-bill every step.
+- Strict transformations and restricted fetched URLs are on, and every image is `authenticated`: the browser only gets URLs the server signed. A setting is a claim until `npm run check:uploads` proves it.
+- No fake image provider. Test credits, ownership and status changes straight against the database, and failures with requests Cloudinary refuses (they start nothing). Each plan states a small real budget, usually 2 to 4 generations, for one end-to-end check; ask before going over.
+
+## Rules
+
+- Secrets live in `.env` (git-ignored), named in `.env.example`. Only `NEXT_PUBLIC_` values reach the browser.
+- Every server action and route handler: `requireUserId()` first, validate input, then scope by `userId`. Server actions are public endpoints.
+- Prompts up to 500 characters; uploads JPG, PNG or WebP up to 10 MB.
+- Never use `$queryRawUnsafe`. Raw SQL only through tagged `$queryRaw`.
+- Ask before adding a dependency or service, changing a schema that holds data, deleting data, resetting the database or deploying.
+- Whenever you need input, use the question panel: two to four options, recommended first, batched.
+
+## Building from designs
+
+Designs arrive as images attached to the prompt. Pages match them: layout, spacing, colors, type, radii, icons, copy.
+
+- A UI plan describes the design well enough to build without the image. Map every value to a token; list missing ones as proposed tokens.
+- Icons come from the chosen library.
+- Photos the design shows but the repo lacks (product shots, ad examples, avatars): before building, ask in the question panel whether the user will provide them or you should use free stock images (Unsplash, Picsum) for now. Mark stock images as placeholders, list them in the plan, and allow their host in `next.config.ts`.
+- Anything without a data source yet is a decision in the plan, never faked. Designs are desktop: derive phone layouts and list the choices.
+- After building, screenshot at 1440 px and 390 px, compare, list differences, fix, repeat.
+
+## Known gotchas
+
+- **Prisma 7:** generator `prisma-client` with an `output` path; import from that path, not `@prisma/client`. A driver adapter is required (`new PrismaClient({ adapter: new PrismaPg({ connectionString }) })`). The config file is `prisma7.config.ts` from Prisma 7.10 (`prisma.config.ts` before); keep only one, starting with `import "dotenv/config"`.
+- **Prisma in dev:** keep one client on `globalThis`, or hot reload opens new connections.
+- **Check constraints:** Prisma's schema can't express them. `migrate dev --create-only`, add the SQL, then apply.
+- **Partial indexes:** the `partialIndexes` preview (`where: raw("…")`). Write an IN list the way Postgres stores it (`status = ANY (ARRAY['a'::"Enum", 'b'::"Enum"])`), or every `migrate dev` plans a drop and recreate.
+- **Prisma errors (pg adapter):** unique P2002, foreign key P2003, CHECK P2039 with Postgres code 23514.
+- **`migrate dev` on Prisma Postgres** can hang after applying. Trust `npx prisma migrate status`.
+- **Prisma Postgres URLs:** use `postgres://…`. `prisma+postgres://accelerate…` URLs are retired on 1 Dec 2026. A database from `npx create-db` is deleted after 24 hours unless claimed.
+- **Cache Components and the clock:** call `connection()` (from `next/server`) before `new Date()` or `randomUUID()` in a server render, inside a Suspense boundary.
+- **Image Generation:** `image_to_image`, `"async": true`, one image per request, 20–40 s, the photo referenced by its `asset_id`. It ignores the preset's `type`, so results land as public `upload` and the job renames them to `authenticated`. A repeat start to the same public id bills again. A key without upload permission returns a temporary image: a failure. 403 "no active subscription" means the add-on was never activated.
+- **Double billing:** an eager AI edit must match the delivered URL exactly; saving results as new assets avoids this. `f_auto` and widths re-run AI on AI URLs.
+- **Silent failures:** a failed on-the-fly AI transformation only shows in `X-Cld-Error`. Give up after 90 s and refund.
+- **Folders:** check dynamic vs fixed folder mode first. In fixed mode the folder is the public id's path (no `asset_folder`), and the Admin API reports `folder`.
+- **Uploads:** Server Actions reject bodies over 1 MB. The browser posts to Cloudinary with params the server chose and signed (never sign browser-chosen params), and the server confirms the file with the Admin API before any row is saved. Strict transformations block `CldImage`'s unsigned URLs.
+- **Cloudinary SDK timeout:** its `timeout` option never aborts; wrap calls in our own timeout.
+- **Clerk Billing:** dev uses Clerk's test gateway (4242 4242 4242 4242). Production needs your own Stripe; USD only.
+- **Clerk theming:** variables on `ClerkProvider` point at tokens (`var(--color-ink)`); `elements` classes go on each component (on the provider they leak into the profile modal). Clerk caps inputs at 36 px: add `max-h-none`. The Clerk CLI writes keys to `.env.local`: move them to `.env`.
+- **Layout data after an action:** call `refresh()` (from `next/cache`) before `redirect()`, or the header's usage pill keeps its old number.
+- **Stale dev CSS:** Turbopack's dev cache can serve an old `globals.css`. Delete `.next/dev` and restart `npm run dev`.
+
+## How we build features
+
+**Design session** ("plan with me", "walk me through", "interview me"): no code. Start from zero and go step by step: what the app remembers, then the tables, then one at a time. Ask one or two simple questions per turn, each with a recommended answer and its trade-off; save hard questions for last; push back when an answer breaks an invariant. Finish with a summary to approve, then write the document and add a line here pointing at it.
+
+**Small change** (one-sentence diff), or "just do it": do it, run the checks, report.
+
+**Anything bigger:**
+
+1. **Understand.** Load every skill the request names and any that fits. Study attached designs, the code involved and the docs for every API.
+2. **Ask.** If scope, behavior, data shape or cost is unclear, ask in the question panel. Pick sensible defaults for the rest and list them.
+3. **Plan.** Copy `prompts/TEMPLATE.md` to `prompts/NN-feature-name.md`, fill it in, including the Design section, set `Status: review`, and index it. Self-contained: a fresh session can build from this file plus the plan.
+4. **IMPORTANT: stop for approval.** Write no app code until the user approves. Summarize in five lines and ask: "Approve and build now", "Approve, I'll build in a fresh session", or "Change something".
+5. **Build** step by step ("build plan NN" starts here). Tick and commit each step as its check passes. If a step needs something the plan didn't approve, stop and ask.
+6. **Verify** with evidence: run every check in Verification and show the output.
+7. **Close out.** Write `## Result` and `## What we learned`, set `Status: done`, update the index. Propose edits to this file: one line with its reason for each lasting choice the plan made; rewrite or delete stale lines; keep it under 170 lines. Ask before saving.
+
+## Reporting
+
+End every code change with these headings, leaving out empty ones:
+
+- **Done:** the outcome, then each file changed and how.
+- **Verified:** each check with ✅ or ❌ and its evidence. Never ✅ without running it.
+- **Design:** the principle applied and the invariants touched.
+- **Spent:** real generations and Cloudinary credits used.
+- **You need to:** actions only the user can take.
+- **Test it yourself:** numbered steps ending with `Expected:`.
+- **Notes:** defaults, trade-offs, follow-ups.
+
+## Checks
+
+- `npm run lint`, `npm run typecheck` and `npm run build` pass.
+- Schema changes come with a committed migration; `npx prisma migrate status` is clean.
+- Data pages handle loading, empty and error states; UI matches its design at 1440 px and 390 px.
+- Every new entry point checks session, input and ownership; every paid path refunds on failure.
