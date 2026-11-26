@@ -197,7 +197,7 @@ The page is centered at 1392 px wide with 24 px gutters and 24 px gaps between r
 - [x] 3. Decorative primitives: `lib/cx.ts`, `Logo`, `CornerFrame`, `Barcode`, `Glow`, `ImageTile`, `Avatar` (check: typecheck).
 - [x] 4. Controls: `Button`, `IconButton`, `Tag`, `ChoicePills`, `Input`, `PasswordInput`, `Checkbox` (check: typecheck, lint).
 - [x] 5. Containers and navigation: `Panel`, `ActionCard`, `NavItem`, `AppHeader` (check: typecheck, lint).
-- [ ] 6. The page: `app/design-system/page.tsx`, the specimens, `photos.ts`, `images.remotePatterns`, the dev gate and noindex (check: `curl -s -o /dev/null -w '%{http_code}' localhost:3000/design-system` → 200 in dev).
+- [x] 6. The page: `app/design-system/page.tsx`, the specimens, `photos.ts`, `images.remotePatterns`, the dev gate and noindex (check: `curl -s -o /dev/null -w '%{http_code}' localhost:3000/design-system` → 200 in dev).
 - [ ] 7. Compare: screenshot at 1440 and 390 px, list differences from the image, fix and repeat until only the listed known differences remain (check: the screenshots and the difference list in Result).
 - [ ] 8. Production gate: `npm run build && npm run start`, then `/design-system` → 404 (check: the curl status code).
 - [ ] 9. Grep for raw values outside `globals.css`: `grep -rnE '#[0-9a-fA-F]{3,8}\b|rgb\(|\[[0-9]+px\]' app components --include=*.tsx` returns nothing; SVGs use `currentColor` (check: the grep output).

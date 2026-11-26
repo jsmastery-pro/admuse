@@ -4,6 +4,10 @@ const nextConfig: NextConfig = {
   /* config options here */
   cacheComponents: true,
   partialPrefetching: true,
+  images: {
+    // PLACEHOLDER photos on the design-system page (plan 01). Remove when they're replaced.
+    remotePatterns: [new URL("https://images.unsplash.com/**")],
+  },
   turbopack: {
     rules: {
       "*.css": {
