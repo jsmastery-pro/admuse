@@ -1,6 +1,6 @@
 # 01 · Design system
 
-Status: approved
+Status: done
 
 <!-- review → approved → done, or dropped. Only the user approves. -->
 
@@ -199,8 +199,8 @@ The page is centered at 1392 px wide with 24 px gutters and 24 px gaps between r
 - [x] 5. Containers and navigation: `Panel`, `ActionCard`, `NavItem`, `AppHeader` (check: typecheck, lint).
 - [x] 6. The page: `app/design-system/page.tsx`, the specimens, `photos.ts`, `images.remotePatterns`, the dev gate and noindex (check: `curl -s -o /dev/null -w '%{http_code}' localhost:3000/design-system` → 200 in dev).
 - [x] 7. Compare: screenshot at 1440 and 390 px, list differences from the image, fix and repeat until only the listed known differences remain (check: the screenshots and the difference list in Result).
-- [ ] 8. Production gate: `npm run build && npm run start`, then `/design-system` → 404 (check: the curl status code).
-- [ ] 9. Grep for raw values outside `globals.css`: `grep -rnE '#[0-9a-fA-F]{3,8}\b|rgb\(|\[[0-9]+px\]' app components --include=*.tsx` returns nothing; SVGs use `currentColor` (check: the grep output).
+- [x] 8. Production gate: `npm run build && npm run start`, then `/design-system` → 404 (check: the curl status code).
+- [x] 9. Grep for raw values outside `globals.css`: `grep -rnE '#[0-9a-fA-F]{3,8}\b|rgb\(|\[[0-9]+px\]' app components --include=*.tsx` returns nothing; SVGs use `currentColor` (check: the grep output; result: only the five hex labels the palette card prints as text).
 
 ## Files
 
@@ -238,4 +238,38 @@ The page is centered at 1392 px wide with 24 px gutters and 24 px gaps between r
 
 ## Result
 
+**Shipped** (commits afa0af0 → this one):
+- Tokens in `app/globals.css`, with Tailwind's defaults reset.
+- 17 components in `components/ui/`, plus shared `styles.ts` and `lib/cx.ts`.
+- `/design-system` in development (404 in production).
+- `.nvmrc`, a `typecheck` script and `lucide-react@1.81.0`.
+
+**Differences from the plan, and why:**
+- `--text-specimen` is 136 px, not 160. Measured from the image, the "Aa" cap height is about 95 px.
+- New token `--text-hero-sm` (48 px). The plan gave the phone hero size but didn't name a token for it.
+- `--blur-glow` is 10 px, not 18. At 18 the streaks were too faint next to the image.
+- `Tag` gained a `soft` tone (the light border on "AI enhanced" and "Generated"). `IconButton` gained `size="lg"` for the header bell.
+- `Avatar` has no hover state of its own. It shows a teal ring through `group` when its parent button is hovered or focused, because an avatar alone isn't interactive.
+- Tailwind v4 bug found during verification: `outline-none` sets `--tw-outline-style: none`, so `focus-visible:outline-2` drew nothing. `styles.ts` now states `outline-solid`.
+- Screenshots: headless Chrome clamps its window to at least 500 px, so the 390 px shots and the keyboard check use the DevTools protocol (`Emulation.setDeviceMetricsOverride`) through a throwaway Node script in `/tmp`. No dependency was added.
+
+**Placeholder photos** (Unsplash, listed in `app/design-system/_specimens/photos.ts`):
+- hero: `photo-1637851496670-2bdc6c548d27`
+- perfume: `photo-1458538977777-0549b2370168`
+- lily: `photo-1501973931234-5ac2964cd94a`
+- silk: `photo-1619043518800-7f14be467dca`
+- avatar: `photo-1624996658795-2930ad6e90aa`
+
+**Known differences from the image (accepted):**
+- Chakra Petch's glyphs aren't identical to the drawn face.
+- "H1 HEADLINE" renders at its true 48 px; the image draws it at about 34 px. So the typography and palette panels are about 60 px taller, and the font notes wrap to two lines.
+- The spacing squares are true size; the image draws them about 1.6× larger.
+- The action card's description wraps to two lines.
+- The tiny tick numbers beside the vertical barcode are left out.
+- The photos are placeholders, and the phone layout is derived, since the design is desktop only.
+
+**One prompt that would have done this in one pass:** "Build the attached design system as tokens in `globals.css` (reset Tailwind's defaults) and components in `components/ui/` with every state. Use Chakra Petch and Inter, lucide-react, and Unsplash placeholders. Make `/design-system` development only. Verify at a real 390 px viewport through DevTools emulation (headless Chrome clamps to 500 px) and check that the focus ring computes to a solid outline."
+
 ## What we learned
+
+A design system is a source-of-truth problem. When the tokens are the only utilities that exist, "no raw colors" stops being a review comment and becomes something the build enforces. Verification has to measure, not just look: a screenshot hid both a viewport clamped to 500 px and focus rings with no outline style. Reading `scrollWidth` and the computed `outline-style` caught them.
