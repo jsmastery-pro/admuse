@@ -101,7 +101,7 @@ export function ChatStudio({ chat, usage }: ChatStudioProps) {
   return (
     <div className="grid gap-4 md:grid-cols-2 xl:min-h-0 xl:grid-cols-[1fr_30rem] xl:grid-rows-[minmax(0,1fr)]">
       <StudioPanel label="Conversation" innerClassName="flex flex-col gap-5">
-        <Tag tone="sand" icon={Zap} size="sm" className="self-start">
+        <Tag tone="sand" icon={Zap} className="self-start">
           AI product ad generator
         </Tag>
 

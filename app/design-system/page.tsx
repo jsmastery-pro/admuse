@@ -233,7 +233,7 @@ export default function DesignSystemPage() {
           <hr className="my-6 border-line-soft" />
           <div className="flex items-center justify-between gap-6">
             <CornerFrame size="sm" className="size-20" />
-            <Barcode className="h-12 w-36" />
+            <Barcode size="h-12 w-36" />
           </div>
         </Panel>
 

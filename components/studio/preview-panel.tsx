@@ -48,7 +48,7 @@ export function PreviewPanel({
 
   return (
     <StudioPanel label="Preview" id="preview" innerClassName="flex flex-col gap-5">
-      <div className="flex min-h-0 gap-3 xl:flex-1">
+      <div className="flex min-h-0 xl:flex-1">
         <div
           className={cx(
             "flex min-w-0 flex-1 justify-center xl:@container-size",
@@ -75,7 +75,13 @@ export function PreviewPanel({
             )}
           </div>
         </div>
-        <Barcode value="ADMUSE-PREVIEW-0426" orientation="vertical" className="hidden h-52 w-4 shrink-0 md:block" />
+        {/* In the panel's right margin, as in the design, so the image keeps the full width. */}
+        <Barcode
+          value="ADMUSE-PREVIEW-0426"
+          orientation="vertical"
+          size="h-52 w-2"
+          className="absolute -right-2.5 top-14 hidden md:block"
+        />
       </div>
 
       {siblings.length > 1 && (

@@ -43,7 +43,7 @@ export default function StudioLayout({ children }: LayoutProps<"/">) {
               <RecentChats />
             </Suspense>
           </div>
-          <Barcode value="ADMUSE-STUDIO-CHAT-HISTORY-2026" className="mt-4 h-5 w-32" />
+          <Barcode value="ADMUSE-STUDIO-CHAT-HISTORY-2026" size="h-5 w-32" className="mt-4" />
         </StudioPanel>
 
         <nav aria-label="Chats" className="flex flex-col gap-3 xl:hidden">

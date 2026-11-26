@@ -4,6 +4,9 @@ type BarcodeProps = {
   /** The text the bars are derived from. Same value, same bars. */
   value?: string;
   orientation?: "horizontal" | "vertical";
+  /** Width and height classes. Replaces the default size (h-9 w-36, or h-44 w-5 when vertical). */
+  size?: string;
+  /** Placement and visibility, e.g. "hidden md:block". */
   className?: string;
 };
 
@@ -26,6 +29,7 @@ function barsFor(value: string): { bars: Bar[]; length: number } {
 export function Barcode({
   value = "ADMUSE-DESIGN-SYSTEM-2026",
   orientation = "horizontal",
+  size,
   className,
 }: BarcodeProps) {
   const { bars, length } = barsFor(value);
@@ -35,7 +39,7 @@ export function Barcode({
       aria-hidden
       viewBox={horizontal ? `0 0 ${length} 10` : `0 0 10 ${length}`}
       preserveAspectRatio="none"
-      className={cx("text-ink", horizontal ? "h-9 w-36" : "h-44 w-5", className)}
+      className={cx("text-ink", size ?? (horizontal ? "h-9 w-36" : "h-44 w-5"), className)}
     >
       {bars.map((bar) =>
         horizontal ? (

@@ -58,7 +58,7 @@ export function NewChat({ usage }: { usage: Usage }) {
   return (
     <div className="grid gap-4 md:grid-cols-2 xl:min-h-0 xl:grid-cols-[1fr_30rem] xl:grid-rows-[minmax(0,1fr)]">
       <StudioPanel label="New chat" innerClassName="flex flex-col gap-5 xl:overflow-y-auto">
-        <Tag tone="sand" icon={Zap} size="sm" className="self-start">
+        <Tag tone="sand" icon={Zap} className="self-start">
           AI product ad generator
         </Tag>
 
@@ -122,7 +122,7 @@ export function NewChat({ usage }: { usage: Usage }) {
           <ImageIcon aria-hidden className="size-8 text-ink-muted" strokeWidth={1.5} />
           <p className="font-display text-sm text-ink-muted">Your ads show up here.</p>
         </div>
-        <Barcode value="ADMUSE-PREVIEW-0426" orientation="vertical" className="h-52 w-4 shrink-0" />
+        <Barcode value="ADMUSE-PREVIEW-0426" orientation="vertical" size="h-52 w-2" className="shrink-0" />
       </StudioPanel>
     </div>
   );
