@@ -23,3 +23,46 @@ export function checkUpload(file: { type: string; size: number } | null): string
   if (file.size > UPLOAD_MAX_BYTES) return "That photo is over 10 MB.";
   return null;
 }
+
+/* Sign-in and sign-up (plan 04). Clerk checks credentials; these only catch typos early. */
+
+export const NAME_MAX = 100;
+
+/** Returns an error message, or null when the full name is fine. */
+export function checkFullName(name: string): string | null {
+  const length = name.trim().length;
+  if (length === 0) return "Enter your name.";
+  if (length > NAME_MAX) return `Keep it to ${NAME_MAX} characters or fewer.`;
+  return null;
+}
+
+/** Returns an error message, or null when the email looks like one. Clerk does the real check. */
+export function checkEmail(email: string): string | null {
+  if (email.trim().length === 0) return "Enter your email address.";
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) return "Enter a valid email address.";
+  return null;
+}
+
+/** Clerk stores a first and a last name; the design asks for one Full name. Split at the first space. */
+export function splitFullName(fullName: string): { firstName: string; lastName: string } {
+  const [firstName = "", ...rest] = fullName.trim().split(/\s+/);
+  return { firstName, lastName: rest.join(" ") };
+}
+
+/**
+ * Where to go after signing in: the proxy's `redirect_url`, but only a path on our
+ * own origin, so a crafted link can't send someone elsewhere (no open redirect).
+ * Anything else, including the auth pages themselves, goes to `/`.
+ */
+export function safeReturnPath(redirectUrl: string | null | undefined, origin: string): string {
+  if (!redirectUrl) return "/";
+  let url: URL;
+  try {
+    url = new URL(redirectUrl, origin);
+  } catch {
+    return "/";
+  }
+  if (url.origin !== origin) return "/";
+  if (/^\/sign-(in|up)(\/|$)/.test(url.pathname)) return "/";
+  return `${url.pathname}${url.search}${url.hash}`;
+}
