@@ -15,6 +15,7 @@ This file is the project's memory: every decision that is still true. Each lasti
 ## Look
 
 - Cream backgrounds, ink type, a bold technical display face, a clean sans body, subtle mint and teal glows, yellow only for the main action. Rounded panels with thin dark borders, pill buttons, corner brackets, an occasional barcode.
+- Display face Chakra Petch (500/600/700), body Inter, icons `lucide-react`. Tailwind's default colors, fonts, sizes, radii and shadows are reset, so only token utilities exist: add a token before using a new value (plan 01).
 - Design-system tokens are the source of truth. Voice: short, plain, confident. Never invent testimonials, logos or usage numbers.
 
 ## Commands
@@ -58,7 +59,7 @@ Each kind of data has one source of truth. Ask before moving a responsibility.
 - **Images:** Cloudinary makes and stores every pixel. All calls in `lib/cloudinary/`; jobs only call its start, check and find. There is no fake image provider.
 - **Jobs:** `lib/jobs/` claims, starts, completes, fails and sweeps; from lesson 10 it also reserves (message first, then a conditional charge). The `Generation` table is the queue and the ledger. Jobs run in `after()` once the transaction commits and check Cloudinary every 2 s; the studio polls a narrow route per message every 2 s.
 - **Actions:** `lib/actions/` maps each pill to its provider call and credit cost.
-- **UI:** primitives in `components/ui/`; tokens in `app/globals.css` (`@theme`). No raw colors, fonts or radii elsewhere.
+- **UI:** primitives in `components/ui/` (shared focus and disabled styles in `styles.ts`); tokens in `app/globals.css` (`@theme`). No raw colors, fonts or radii elsewhere.
 
 ## Design invariants
 
@@ -121,6 +122,8 @@ Designs arrive as images attached to the prompt. Pages match them: layout, spaci
 - **Clerk theming:** variables on `ClerkProvider` point at tokens (`var(--color-ink)`); `elements` classes go on each component (on the provider they leak into the profile modal). Clerk caps inputs at 36 px: add `max-h-none`. The Clerk CLI writes keys to `.env.local`: move them to `.env`.
 - **Layout data after an action:** call `refresh()` (from `next/cache`) before `redirect()`, or the header's usage pill keeps its old number.
 - **Stale dev CSS:** Turbopack's dev cache can serve an old `globals.css`. Delete `.next/dev` and restart `npm run dev`.
+- **Tailwind v4 focus rings:** `outline-none` sets the outline style to none and `outline-2` reuses it, so no ring shows. Add `outline-solid`, as `components/ui/styles.ts` does.
+- **Screenshots at 390 px:** headless Chrome clamps its window to 500 px. Emulate the viewport (DevTools `Emulation.setDeviceMetricsOverride`) and check `scrollWidth` equals the width.
 
 ## How we build features
 

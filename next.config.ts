@@ -2,6 +2,8 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   /* config options here */
+  // AGENTS.md is hand-kept project memory; don't let `next dev` append its own block.
+  agentRules: false,
   cacheComponents: true,
   partialPrefetching: true,
   images: {
