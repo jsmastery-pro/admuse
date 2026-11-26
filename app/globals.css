@@ -1,26 +1,88 @@
 @import "tailwindcss";
 
-:root {
-  --background: #ffffff;
-  --foreground: #171717;
+/*
+ * AdMuse design tokens: the single source of truth for how the app looks.
+ *
+ * Tailwind's default palette, fonts, text sizes, radii and shadows are reset,
+ * so these tokens are the only ones that exist as utilities. A raw class like
+ * `bg-zinc-500` produces no CSS at all. To add a color, add a token here first.
+ *
+ * Spacing keeps Tailwind's 4 px unit, used in steps of 2 for the 8 pt system:
+ * p-2 = 8, p-4 = 16, p-6 = 24, p-8 = 32, p-12 = 48.
+ */
+@theme {
+  --color-*: initial;
+  --font-*: initial;
+  --text-*: initial;
+  --radius-*: initial;
+  --shadow-*: initial;
+
+  /* Palette (from the design) */
+  --color-cream: #faf6ed;
+  --color-ink: #0b0f1a;
+  --color-mint: #cdefe4;
+  --color-teal: #6ecfc0;
+  --color-yellow: #ffd45c;
+
+  /* Supporting colors (seen in the design, not in its palette card) */
+  --color-sand: #efeae0;
+  --color-mint-soft: #e2f4ee;
+  --color-ink-muted: #4b5060;
+  --color-line: #2a2e38;
+  --color-line-soft: #d8d2c5;
+  --color-danger: #c2412d;
+
+  /* Type scale: size, line height, weight */
+  --text-hero: 80px;
+  --text-hero--line-height: 0.95;
+  --text-hero-sm: 48px;
+  --text-hero-sm--line-height: 0.95;
+  --text-specimen: 160px;
+  --text-specimen--line-height: 1;
+  --text-h1: 48px;
+  --text-h1--line-height: 1.1;
+  --text-h2: 24px;
+  --text-h2--line-height: 1.2;
+  --text-logo: 28px;
+  --text-logo--line-height: 1;
+  --text-nav: 18px;
+  --text-nav--line-height: 1;
+  --text-body: 16px;
+  --text-body--line-height: 1.5;
+  --text-sm: 14px;
+  --text-sm--line-height: 1.4;
+  --text-xs: 12px;
+  --text-xs--line-height: 1.3;
+
+  /* Letter spacing */
+  --tracking-eyebrow: 0.3em;
+  --tracking-label: 0.04em;
+  --tracking-display: -0.01em;
+
+  /* Radii (pills use the built-in rounded-full) */
+  --radius-media: 24px;
+  --radius-panel: 16px;
+  --radius-tile: 14px;
+  --radius-control: 10px;
+  --radius-check: 4px;
+
+  /* Glows */
+  --shadow-glow: 0 0 48px 8px rgb(110 207 192 / 0.35);
+  --blur-glow: 18px;
 }
 
+/* Fonts come from next/font as CSS variables set on <html> in app/layout.tsx. */
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-display: var(--font-chakra-petch), ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, sans-serif;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+@layer base {
+  body {
+    @apply bg-cream font-sans text-body text-ink;
   }
-}
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  ::selection {
+    @apply bg-mint text-ink;
+  }
 }
