@@ -1,0 +1,62 @@
+import type { LucideIcon } from "lucide-react";
+import { cx } from "@/lib/cx";
+import { disabledLook, focusRing } from "./styles";
+
+const VARIANTS = {
+  /** Ink fill: the strongest neutral action. */
+  primary: "border-ink bg-ink text-cream not-disabled:hover:bg-line",
+  /** Yellow: the one main action on a screen. */
+  action: "border-yellow bg-yellow text-ink not-disabled:hover:brightness-95",
+  /** Ink outline: everything else. */
+  secondary: "border-ink bg-transparent text-ink not-disabled:hover:bg-sand",
+  /** Soft mint, no outline: low-emphasis actions. */
+  ghost: "border-mint-soft bg-mint-soft text-ink not-disabled:hover:bg-mint",
+} as const;
+
+export type ButtonVariant = keyof typeof VARIANTS;
+
+/** Classes for anything that should look like a button, e.g. a `<Link>`. */
+export function buttonStyles(variant: ButtonVariant = "secondary", className?: string) {
+  return cx(
+    "inline-flex h-10 items-center justify-center gap-2 rounded-full border px-6",
+    "font-display text-sm font-semibold uppercase tracking-label whitespace-nowrap",
+    "transition not-disabled:active:translate-y-px",
+    focusRing,
+    disabledLook,
+    VARIANTS[variant],
+    className,
+  );
+}
+
+type ButtonProps = React.ComponentProps<"button"> & {
+  variant?: ButtonVariant;
+  icon?: LucideIcon;
+  /** While true the button is disabled, marked busy, and shows `pendingText`. */
+  pending?: boolean;
+  pendingText?: string;
+};
+
+export function Button({
+  variant = "secondary",
+  icon: Icon,
+  pending = false,
+  pendingText,
+  disabled,
+  className,
+  children,
+  type = "button",
+  ...props
+}: ButtonProps) {
+  return (
+    <button
+      type={type}
+      disabled={disabled || pending}
+      aria-busy={pending || undefined}
+      className={buttonStyles(variant, className)}
+      {...props}
+    >
+      {Icon && <Icon aria-hidden className="size-4" strokeWidth={2} />}
+      {pending && pendingText ? pendingText : children}
+    </button>
+  );
+}

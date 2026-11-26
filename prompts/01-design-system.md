@@ -195,7 +195,7 @@ The page is centered at 1392 px wide with 24 px gutters and 24 px gaps between r
 - [x] 1. Tooling: add `.nvmrc` (`24`) and the `typecheck` script, and `npm install lucide-react@1.81.0` (check: `npm ls lucide-react`, `npm run typecheck`).
 - [x] 2. Tokens and fonts: rewrite `app/globals.css` (reset the defaults, add the tokens above, set the body to cream/ink/sans), load Chakra Petch and Inter in `app/layout.tsx` (title "AdMuse"), and replace the starter `app/page.tsx` (check: `npm run lint && npm run typecheck`, `/` renders cream with the logo).
 - [x] 3. Decorative primitives: `lib/cx.ts`, `Logo`, `CornerFrame`, `Barcode`, `Glow`, `ImageTile`, `Avatar` (check: typecheck).
-- [ ] 4. Controls: `Button`, `IconButton`, `Tag`, `ChoicePills`, `Input`, `PasswordInput`, `Checkbox` (check: typecheck, lint).
+- [x] 4. Controls: `Button`, `IconButton`, `Tag`, `ChoicePills`, `Input`, `PasswordInput`, `Checkbox` (check: typecheck, lint).
 - [ ] 5. Containers and navigation: `Panel`, `ActionCard`, `NavItem`, `AppHeader` (check: typecheck, lint).
 - [ ] 6. The page: `app/design-system/page.tsx`, the specimens, `photos.ts`, `images.remotePatterns`, the dev gate and noindex (check: `curl -s -o /dev/null -w '%{http_code}' localhost:3000/design-system` → 200 in dev).
 - [ ] 7. Compare: screenshot at 1440 and 390 px, list differences from the image, fix and repeat until only the listed known differences remain (check: the screenshots and the difference list in Result).

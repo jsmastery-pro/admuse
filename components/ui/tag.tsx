@@ -1,0 +1,42 @@
+import type { LucideIcon } from "lucide-react";
+import { cx } from "@/lib/cx";
+
+const TONES = {
+  mint: "border-mint bg-mint",
+  sand: "border-sand bg-sand",
+  outline: "border-line bg-transparent",
+  soft: "border-line/25 bg-transparent",
+} as const;
+
+const SIZES = {
+  md: "h-8 px-4 text-sm",
+  sm: "h-8 px-3 text-xs",
+} as const;
+
+type TagProps = {
+  tone?: keyof typeof TONES;
+  size?: keyof typeof SIZES;
+  icon?: LucideIcon;
+  /** A small teal dot before the label (e.g. "AI enhanced"). */
+  dot?: boolean;
+  className?: string;
+  children: React.ReactNode;
+};
+
+/** A static label: plan, status or kind. Not interactive. */
+export function Tag({ tone = "outline", size = "md", icon: Icon, dot, className, children }: TagProps) {
+  return (
+    <span
+      className={cx(
+        "inline-flex items-center gap-2 rounded-full border font-display font-semibold uppercase tracking-label text-ink",
+        TONES[tone],
+        SIZES[size],
+        className,
+      )}
+    >
+      {dot && <span aria-hidden className="size-3 rounded-full bg-teal" />}
+      {Icon && <Icon aria-hidden className="size-4" strokeWidth={2} />}
+      {children}
+    </span>
+  );
+}
