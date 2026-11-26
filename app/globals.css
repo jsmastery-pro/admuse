@@ -68,7 +68,7 @@
 
   /* Glows */
   --shadow-glow: 0 0 48px 8px rgb(110 207 192 / 0.35);
-  --blur-glow: 18px;
+  --blur-glow: 10px;
 }
 
 /* Fonts come from next/font as CSS variables set on <html> in app/layout.tsx. */

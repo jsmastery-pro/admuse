@@ -6,7 +6,7 @@ export function TypeScale() {
         Aa
       </p>
 
-      <div className="flex flex-col gap-6 lg:max-w-56 lg:border-l lg:border-line lg:pl-6">
+      <div className="flex flex-col gap-6 lg:min-w-0 lg:flex-1 lg:border-l lg:border-line lg:pl-6">
         <div>
           <p>
             <span className="font-display text-body font-bold">Chakra Petch</span> (Display)
@@ -23,7 +23,7 @@ export function TypeScale() {
 
       <dl className="flex flex-col gap-3 lg:border-l lg:border-line lg:pl-6">
         <div>
-          <dt className="font-display text-h1 font-bold uppercase tracking-display">H1 Headline</dt>
+          <dt className="font-display text-h1 font-bold uppercase tracking-display whitespace-nowrap">H1 Headline</dt>
           <dd className="text-xs text-ink-muted">48 / Bold</dd>
         </div>
         <div>

@@ -34,6 +34,7 @@ import { NavItem } from "@/components/ui/nav-item";
 import { Panel } from "@/components/ui/panel";
 import { PasswordInput } from "@/components/ui/password-input";
 import { Tag } from "@/components/ui/tag";
+import { focusRing } from "@/components/ui/styles";
 
 import { photos } from "./_specimens/photos";
 import { SpacingScale } from "./_specimens/spacing-scale";
@@ -72,11 +73,11 @@ export default function DesignSystemPage() {
   if (process.env.NODE_ENV === "production") notFound();
 
   return (
-    <main className="mx-auto flex w-full max-w-348 flex-col gap-6 px-4 py-4 md:px-6 md:py-6">
+    <main className="mx-auto flex w-full max-w-360 flex-col gap-6 px-4 py-4 md:px-6 md:py-6">
       <AppHeader
         actions={
           <>
-            <IconButton icon={Bell} label="Notifications" bordered={false} />
+            <IconButton icon={Bell} label="Notifications" bordered={false} size="lg" />
             <button type="button" aria-label="Account menu" className="group rounded-full outline-none">
               <Avatar src={photos.avatar.src} alt={photos.avatar.alt} withChevron />
             </button>
@@ -85,22 +86,22 @@ export default function DesignSystemPage() {
       />
 
       {/* Hero */}
-      <CornerFrame className="px-6 py-8 md:px-10">
-        <div className="grid items-center gap-8 lg:grid-cols-[1fr_28rem_14rem] lg:gap-12">
+      <CornerFrame className="overflow-hidden px-6 py-6 md:px-10 lg:overflow-visible">
+        <div className="grid items-center gap-8 lg:grid-cols-[1fr_28rem_13rem] lg:gap-12">
           <div className="relative isolate py-6 md:pl-20">
             <span
               aria-hidden
-              className="absolute -left-4 top-1/2 -z-10 size-80 -translate-y-1/2 rounded-full border border-line-soft"
+              className="absolute -left-4 top-1/2 -z-10 size-64 -translate-y-1/2 rounded-full border border-line-soft md:size-80"
             />
-            <span aria-hidden className="absolute left-40 top-0 -z-10 h-px w-80 -rotate-45 bg-line-soft" />
-            <Glow tone="teal" className="-z-10 bottom-0 left-2 rotate-35" />
-            <Glow tone="teal" className="-z-10 right-8 top-0 h-32 rotate-35" />
+            <span aria-hidden className="absolute left-48 top-1/3 -z-10 h-px w-72 -rotate-50 bg-line-soft" />
+            <Glow tone="teal" className="-z-10 -bottom-2 -left-2 rotate-35" />
+            <Glow tone="teal" className="-z-10 right-4 top-2 h-32 rotate-35" />
             <h1 className="font-display text-hero-sm font-bold uppercase tracking-display md:text-hero">
               Design
               <br />
               System
             </h1>
-            <p className="mt-6 font-display text-sm uppercase tracking-eyebrow md:text-nav">
+            <p className="mt-6 font-display text-sm uppercase tracking-eyebrow md:text-nav lg:whitespace-nowrap">
               The visual language of AdMuse
             </p>
           </div>
@@ -114,14 +115,14 @@ export default function DesignSystemPage() {
             className="aspect-video w-full"
           />
 
-          <div className="flex items-center justify-between gap-6">
+          <div className="flex flex-wrap items-center justify-between gap-6 lg:flex-nowrap">
             <nav aria-label="Sections">
-              <ul className="flex flex-wrap gap-x-6 gap-y-3 lg:flex-col lg:gap-4">
+              <ul className="grid grid-cols-[auto_auto] gap-x-6 gap-y-3 lg:flex lg:flex-col lg:gap-4">
                 {SECTIONS.map((section) => (
                   <li key={section.href}>
                     <a
                       href={section.href}
-                      className="font-display text-nav uppercase tracking-label decoration-teal decoration-2 underline-offset-4 hover:underline"
+                      className={`rounded-check font-display text-nav uppercase tracking-label decoration-teal decoration-2 underline-offset-4 hover:underline ${focusRing}`}
                     >
                       {section.label}
                     </a>
@@ -170,7 +171,7 @@ export default function DesignSystemPage() {
               <Tag tone="sand">Free</Tag>
               <Tag tone="outline">New</Tag>
             </div>
-            <div className="flex flex-wrap gap-3">
+            <div className="flex flex-wrap gap-2">
               <Tag tone="soft" size="sm" dot>AI enhanced</Tag>
               <Tag tone="soft" size="sm" icon={Box}>Generated</Tag>
             </div>
@@ -181,7 +182,7 @@ export default function DesignSystemPage() {
         <Panel title="Form elements">
           <div className="flex flex-col gap-4">
             <Input label="Email address" icon={Mail} type="email" placeholder="Email address" />
-            <PasswordInput label="Password" placeholder="Password" defaultValue="admuse-design" autoComplete="off" />
+            <PasswordInput label="Password" placeholder="Password" defaultValue="admuse26" autoComplete="off" />
             <Checkbox label="Remember me" defaultChecked />
           </div>
         </Panel>
@@ -222,7 +223,7 @@ export default function DesignSystemPage() {
         </Panel>
 
         <Panel title="Other elements">
-          <div className="flex flex-wrap gap-3">
+          <div className="flex flex-wrap justify-between gap-2">
             <IconButton icon={Upload} label="Upload" />
             <IconButton icon={Download} label="Download" />
             <IconButton icon={Pencil} label="Edit" />

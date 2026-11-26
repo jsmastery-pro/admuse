@@ -10,6 +10,8 @@ type IconButtonProps = Omit<React.ComponentProps<"button">, "children"> & {
   pressed?: boolean;
   /** Outlined square (default) or bare icon, as in the header's bell. */
   bordered?: boolean;
+  /** Icon size: md (20 px) for toolbars, lg (28 px) for the header. */
+  size?: "md" | "lg";
 };
 
 export function IconButton({
@@ -17,6 +19,7 @@ export function IconButton({
   label,
   pressed,
   bordered = true,
+  size = "md",
   className,
   type = "button",
   ...props
@@ -38,8 +41,8 @@ export function IconButton({
     >
       <Icon
         aria-hidden
-        className="size-5"
-        strokeWidth={1.75}
+        className={size === "lg" ? "size-7" : "size-5"}
+        strokeWidth={size === "lg" ? 1.5 : 1.75}
         fill={pressed ? "currentColor" : "none"}
       />
     </button>

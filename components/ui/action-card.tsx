@@ -17,7 +17,7 @@ export function ActionCard({ href, icon: Icon, title, description, className }: 
     <Link
       href={href}
       className={cx(
-        "group flex items-center gap-4 rounded-panel border border-line p-4 transition hover:bg-sand",
+        "group flex items-center gap-3 rounded-panel border border-line p-3 transition hover:bg-sand",
         focusRing,
         className,
       )}

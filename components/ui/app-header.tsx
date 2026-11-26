@@ -28,7 +28,7 @@ export function AppHeader({ active, actions, className }: AppHeaderProps) {
   return (
     <header
       className={cx(
-        "flex flex-wrap items-center justify-between gap-y-3 rounded-panel border border-line px-4 py-3",
+        "flex flex-wrap items-center justify-between gap-x-8 gap-y-3 rounded-panel border border-line px-4 py-3",
         "md:h-18 md:flex-nowrap md:px-8 md:py-0",
         className,
       )}
@@ -46,12 +46,12 @@ export function AppHeader({ active, actions, className }: AppHeaderProps) {
                 aria-current={active === key ? "page" : undefined}
                 data-active={active === key || undefined}
                 className={cx(
-                  "flex items-center gap-2 rounded-control py-1 font-display text-sm font-medium uppercase tracking-label md:gap-4 md:text-nav",
+                  "flex items-center gap-1.5 whitespace-nowrap rounded-control py-1 font-display text-xs font-medium uppercase tracking-label sm:gap-2 sm:text-sm md:gap-4 md:text-nav",
                   "decoration-teal decoration-2 underline-offset-8 hover:underline data-active:underline",
                   focusRing,
                 )}
               >
-                <Icon aria-hidden className="size-5 md:size-6" strokeWidth={1.5} />
+                <Icon aria-hidden className="size-4 sm:size-5 md:size-6" strokeWidth={1.5} />
                 {label}
               </Link>
             </li>

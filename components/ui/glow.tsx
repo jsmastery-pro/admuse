@@ -12,7 +12,7 @@ export function Glow({ tone = "teal", className }: GlowProps) {
     <span
       aria-hidden
       className={cx(
-        "pointer-events-none absolute h-40 w-5 rounded-full bg-linear-to-b from-transparent to-transparent opacity-80 blur-glow",
+        "pointer-events-none absolute h-40 w-4 rounded-full bg-linear-to-b from-transparent to-transparent blur-glow",
         tone === "teal" ? "via-teal" : "via-mint",
         className,
       )}
