@@ -10,6 +10,9 @@ type ChoicePillsProps = {
   legend: string;
   options: Option[];
   defaultValue?: string;
+  /** Controlled use: the chosen value, with `onValueChange`. Needs a client parent. */
+  value?: string;
+  onValueChange?: (value: string) => void;
   className?: string;
 };
 
@@ -17,7 +20,16 @@ type ChoicePillsProps = {
  * Pick one of a few options (e.g. 1:1, 4:5, 16:9). A native radio group styled
  * as pills: works without JavaScript and keeps arrow-key navigation.
  */
-export function ChoicePills({ name, legend, options, defaultValue, className }: ChoicePillsProps) {
+export function ChoicePills({
+  name,
+  legend,
+  options,
+  defaultValue,
+  value,
+  onValueChange,
+  className,
+}: ChoicePillsProps) {
+  const controlled = value !== undefined;
   return (
     <fieldset className={cx("flex flex-wrap gap-3", className)}>
       <legend className="sr-only">{legend}</legend>
@@ -27,7 +39,9 @@ export function ChoicePills({ name, legend, options, defaultValue, className }: 
             type="radio"
             name={name}
             value={option.value}
-            defaultChecked={option.value === defaultValue}
+            {...(controlled
+              ? { checked: option.value === value, onChange: () => onValueChange?.(option.value) }
+              : { defaultChecked: option.value === defaultValue })}
             disabled={option.disabled}
             className="peer sr-only"
           />

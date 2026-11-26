@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { MessageCircle, UserRound, Zap } from "lucide-react";
+import { ArrowRight, MessageCircle, UserRound, Zap } from "lucide-react";
 import { cx } from "@/lib/cx";
 import { Logo } from "./logo";
 import { focusRing } from "./styles";
@@ -39,23 +39,29 @@ export function AppHeader({ active, actions, className }: AppHeaderProps) {
 
       <nav aria-label="Main" className="order-last w-full md:order-none md:w-auto">
         <ul className="flex justify-between gap-2 md:gap-16">
-          {LINKS.map(({ key, href, label, icon: Icon }) => (
-            <li key={key}>
-              <Link
-                href={href}
-                aria-current={active === key ? "page" : undefined}
-                data-active={active === key || undefined}
-                className={cx(
-                  "flex items-center gap-1.5 whitespace-nowrap rounded-control py-1 font-display text-xs font-medium uppercase tracking-label sm:gap-2 sm:text-sm md:gap-4 md:text-nav",
-                  "decoration-teal decoration-2 underline-offset-8 hover:underline data-active:underline",
-                  focusRing,
-                )}
-              >
-                <Icon aria-hidden className="size-4 sm:size-5 md:size-6" strokeWidth={1.5} />
-                {label}
-              </Link>
-            </li>
-          ))}
+          {LINKS.map(({ key, href, label, icon: Icon }) => {
+            const isActive = active === key;
+            return (
+              <li key={key}>
+                <Link
+                  href={href}
+                  aria-current={isActive ? "page" : undefined}
+                  className={cx(
+                    "flex items-center gap-1.5 whitespace-nowrap rounded-full py-1 font-display text-xs font-medium uppercase tracking-label transition sm:gap-2 sm:text-sm md:gap-4 md:text-nav",
+                    isActive
+                      ? "bg-mint px-3 sm:px-4 md:h-11 md:px-6"
+                      : "decoration-teal decoration-2 underline-offset-8 hover:underline",
+                    focusRing,
+                  )}
+                >
+                  {/* The active link trades its icon for an arrow, as in the studio design. */}
+                  {!isActive && <Icon aria-hidden className="size-4 sm:size-5 md:size-6" strokeWidth={1.5} />}
+                  {label}
+                  {isActive && <ArrowRight aria-hidden className="size-4 sm:size-5 md:size-6" strokeWidth={1.5} />}
+                </Link>
+              </li>
+            );
+          })}
         </ul>
       </nav>
 

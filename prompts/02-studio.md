@@ -209,7 +209,7 @@ A developer opens `/` and sees a new-chat studio: a sidebar of recent chats, a c
 ## Steps
 
 - [x] 1. Data contract and sample layer: `lib/data/types.ts`, `lib/data/chats.ts`, `lib/data/usage.ts`, `lib/data/sample/{store,photos}.ts`, `lib/auth.ts` (placeholder), `lib/validation.ts` (check: typecheck and lint; the ownership filter itself is proven over HTTP in step 4).
-- [ ] 2. Design-system extensions: the AppHeader active pill, `Input` `size="lg"`, controlled `ChoicePills`, `ImageTile` `unoptimized` (check: lint, typecheck, and `/design-system` still renders and matches plan 01 apart from the header).
+- [x] 2. Design-system extensions: the AppHeader active pill, `Input` `size="lg"`, controlled `ChoicePills`, `ImageTile` `unoptimized` (check: lint, typecheck, and `/design-system` still renders and matches plan 01 apart from the header).
 - [ ] 3. Routes and shell: `(app)` layout with the header and usage pill, `(studio)` layout with the sidebar, `<When>`, the chat list with its loading and empty states, and deleting `app/page.tsx` (check: `/` → 200, the sidebar lists 5 chats, the pill says 3 left).
 - [ ] 4. Saved chat: `c/[chatId]` page, loading, not-found and error; message bubbles, ad tiles in all four states, `statusLine`, the preview with resize and download, the composer in generate and edit modes, and the notice (check: each sample chat renders its state; `chat_other` and `chat_nope` → 404; `chat_unreachable` → error with Try again).
 - [ ] 5. Empty state: upload drop zone, variations, composer, cost line and validation (check: wrong type and 11 MB file each show their errors; a valid input shows the notice).

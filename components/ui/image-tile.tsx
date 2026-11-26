@@ -8,12 +8,14 @@ type ImageTileProps = {
   sizes: string;
   radius?: "tile" | "media";
   priority?: boolean;
+  /** Skip Next's optimizer, e.g. for a local `blob:` preview of an upload. */
+  unoptimized?: boolean;
   /** Size and aspect ratio, e.g. "aspect-4/5 w-full". */
   className?: string;
 };
 
 /** A photo cropped to fill a rounded frame. */
-export function ImageTile({ src, alt, sizes, radius = "tile", priority, className }: ImageTileProps) {
+export function ImageTile({ src, alt, sizes, radius = "tile", priority, unoptimized, className }: ImageTileProps) {
   return (
     <div
       className={cx(
@@ -22,7 +24,15 @@ export function ImageTile({ src, alt, sizes, radius = "tile", priority, classNam
         className,
       )}
     >
-      <Image src={src} alt={alt} fill sizes={sizes} priority={priority} className="object-cover" />
+      <Image
+        src={src}
+        alt={alt}
+        fill
+        sizes={sizes}
+        priority={priority}
+        unoptimized={unoptimized}
+        className="object-cover"
+      />
     </div>
   );
 }
