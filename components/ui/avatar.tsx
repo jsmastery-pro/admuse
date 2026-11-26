@@ -17,7 +17,7 @@ type AvatarProps = {
 export function Avatar({ src, alt, withChevron, className }: AvatarProps) {
   return (
     <span className={cx("inline-flex items-center gap-2", className)}>
-      <span className="relative size-12 overflow-hidden rounded-full border border-line ring-teal ring-offset-2 ring-offset-cream transition group-hover:ring-2 group-focus-visible:ring-2">
+      <span className="relative size-10 overflow-hidden md:size-12 rounded-full border border-line ring-teal ring-offset-2 ring-offset-cream transition group-hover:ring-2 group-focus-visible:ring-2">
         <Image src={src} alt={alt} fill sizes="48px" className="object-cover" />
       </span>
       {withChevron && <ChevronDown aria-hidden className="size-5" strokeWidth={2} />}

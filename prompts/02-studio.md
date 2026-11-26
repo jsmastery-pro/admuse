@@ -213,7 +213,7 @@ A developer opens `/` and sees a new-chat studio: a sidebar of recent chats, a c
 - [x] 3. Routes and shell: `(app)` layout with the header and usage pill, `(studio)` layout with the sidebar, `<When>`, the chat list with its loading and empty states, and deleting `app/page.tsx` (check: `/` → 200, the sidebar lists 5 chats, the pill says 3 left).
 - [x] 4. Saved chat: `c/[chatId]` page, loading, not-found and error; message bubbles, ad tiles in all four states, `statusLine`, the preview with resize and download, the composer in generate and edit modes, and the notice (check: each sample chat renders its state; `chat_other` and `chat_nope` → 404; `chat_unreachable` → error with Try again).
 - [x] 5. Empty state: upload drop zone, variations, composer, cost line and validation (check: wrong type and 11 MB file each show their errors; a valid input shows the notice).
-- [ ] 6. Phones: the collapsed sidebar, the stacked panels and scroll-to-preview (check: 390 px emulated, `scrollWidth === 390` on every page).
+- [x] 6. Phones: the collapsed sidebar, the stacked panels and scroll-to-preview (check: 390 px emulated, `scrollWidth === 390` on every page).
 - [ ] 7. Compare with the design at 1440 px and 390 px, list the differences, fix, repeat (check: screenshots and the difference list in Result).
 - [ ] 8. Final checks: lint, typecheck, build, the raw-value grep, the contract grep (check: outputs in Verification).
 

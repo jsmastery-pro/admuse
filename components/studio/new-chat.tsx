@@ -56,8 +56,8 @@ export function NewChat({ usage }: { usage: Usage }) {
   }
 
   return (
-    <div className="grid gap-4 md:grid-cols-2 lg:min-h-0 lg:grid-cols-[1fr_30rem] lg:grid-rows-[minmax(0,1fr)]">
-      <StudioPanel label="New chat" innerClassName="flex flex-col gap-5 lg:overflow-y-auto">
+    <div className="grid gap-4 md:grid-cols-2 xl:min-h-0 xl:grid-cols-[1fr_30rem] xl:grid-rows-[minmax(0,1fr)]">
+      <StudioPanel label="New chat" innerClassName="flex flex-col gap-5 xl:overflow-y-auto">
         <Tag tone="sand" icon={Zap} size="sm" className="self-start">
           AI product ad generator
         </Tag>
@@ -72,7 +72,7 @@ export function NewChat({ usage }: { usage: Usage }) {
           onPick={pick}
           error={photoError}
           inputRef={fileInput}
-          className="min-h-64 lg:min-h-56 lg:flex-1"
+          className="min-h-64 xl:min-h-56 xl:flex-1"
         />
 
         <div className="flex flex-wrap items-center gap-3">

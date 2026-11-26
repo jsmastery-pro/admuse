@@ -48,23 +48,23 @@ export function PreviewPanel({
 
   return (
     <StudioPanel label="Preview" id="preview" innerClassName="flex flex-col gap-5">
-      <div className="flex min-h-0 gap-3 lg:flex-1">
+      <div className="flex min-h-0 gap-3 xl:flex-1">
         <div
           className={cx(
-            "flex min-w-0 flex-1 justify-center lg:@container-size",
+            "flex min-w-0 flex-1 justify-center xl:@container-size",
             // Tall and square ads hang from the top, like the design; wide ones sit in the middle.
             ratio.w > ratio.h ? "items-center" : "items-start",
           )}
         >
           <div
-            className="relative w-full lg:w-[min(100cqw,calc(100cqh*var(--ratio)))]"
+            className="relative w-full xl:w-[min(100cqw,calc(100cqh*var(--ratio)))]"
             style={{ aspectRatio: `${ratio.w} / ${ratio.h}`, ["--ratio" as string]: ratio.w / ratio.h }}
           >
             {ad && rendition ? (
               <ImageTile
                 src={rendition.url}
                 alt={`${labelFor(ad.id)}: ${ad.alt}`}
-                sizes="(min-width: 1024px) 480px, (min-width: 768px) 50vw, 100vw"
+                sizes="(min-width: 1280px) 480px, (min-width: 768px) 50vw, 100vw"
                 priority
                 className="size-full"
               />

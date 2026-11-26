@@ -21,15 +21,15 @@ type AppHeaderProps = {
 };
 
 /**
- * The top bar. Desktop: logo, links, actions in one row.
- * Phone: logo and actions on top, links in a row underneath.
+ * The top bar. From 1280 px: logo, links, actions in one row.
+ * Narrower: logo and actions on top, links in a row underneath.
  */
 export function AppHeader({ active, actions, className }: AppHeaderProps) {
   return (
     <header
       className={cx(
-        "flex flex-wrap items-center justify-between gap-x-4 gap-y-3 md:gap-x-8 rounded-panel border border-line px-4 py-3",
-        "md:h-18 md:flex-nowrap md:px-8 md:py-0",
+        "flex flex-wrap items-center justify-between gap-x-3 gap-y-3 rounded-panel border border-line px-3 py-3 md:px-6 xl:gap-x-8",
+        "xl:h-18 xl:flex-nowrap xl:px-8 xl:py-0",
         className,
       )}
     >
@@ -37,8 +37,8 @@ export function AppHeader({ active, actions, className }: AppHeaderProps) {
         <Logo />
       </Link>
 
-      <nav aria-label="Main" className="order-last w-full md:order-none md:w-auto">
-        <ul className="flex items-center justify-between gap-2 md:gap-16">
+      <nav aria-label="Main" className="order-last w-full xl:order-none xl:w-auto">
+        <ul className="flex items-center justify-between gap-2 md:justify-start md:gap-12 xl:gap-16">
           {LINKS.map(({ key, href, label, icon: Icon }) => {
             const isActive = active === key;
             return (
@@ -65,7 +65,7 @@ export function AppHeader({ active, actions, className }: AppHeaderProps) {
         </ul>
       </nav>
 
-      {actions && <div className="flex items-center gap-3 md:gap-8">{actions}</div>}
+      {actions && <div className="flex items-center gap-2 md:gap-8">{actions}</div>}
     </header>
   );
 }

@@ -99,13 +99,13 @@ export function ChatStudio({ chat, usage }: ChatStudioProps) {
   }
 
   return (
-    <div className="grid gap-4 md:grid-cols-2 lg:min-h-0 lg:grid-cols-[1fr_30rem] lg:grid-rows-[minmax(0,1fr)]">
+    <div className="grid gap-4 md:grid-cols-2 xl:min-h-0 xl:grid-cols-[1fr_30rem] xl:grid-rows-[minmax(0,1fr)]">
       <StudioPanel label="Conversation" innerClassName="flex flex-col gap-5">
         <Tag tone="sand" icon={Zap} size="sm" className="self-start">
           AI product ad generator
         </Tag>
 
-        <ol ref={listRef} className="-mx-1 space-y-6 px-1 lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
+        <ol ref={listRef} className="-mx-1 space-y-6 px-1 xl:min-h-0 xl:flex-1 xl:overflow-y-auto">
           {chat.messages.map((message) =>
             message.role === "user" ? (
               <MessageBubble key={message.id} role="user" createdAt={message.createdAt}>

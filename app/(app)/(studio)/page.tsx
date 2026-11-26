@@ -15,7 +15,7 @@ export default function NewChatPage() {
   return (
     <Suspense
       fallback={
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-[1fr_30rem]">
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-[1fr_30rem]">
           <StudioPanel label="New chat">
             <p className="sr-only" role="status">
               Loading

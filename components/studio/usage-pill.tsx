@@ -6,7 +6,9 @@ import type { Usage } from "@/lib/data/types";
 export function UsagePill({ usage }: { usage: Usage }) {
   const left = Math.max(0, usage.limit - usage.used);
   return (
-    <Tag tone="mint" icon={Zap} className="whitespace-nowrap">
+    <Tag tone="mint" className="whitespace-nowrap">
+      {/* The icon is dropped on phones so the header keeps logo and actions on one row. */}
+      <Zap aria-hidden className="hidden size-4 md:block" strokeWidth={2} />
       <span>
         {left}
         <span className="hidden md:inline"> {left === 1 ? "generation" : "generations"}</span> left

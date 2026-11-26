@@ -27,15 +27,15 @@ const recentLabel = "font-display text-sm font-medium uppercase tracking-label t
 
 /**
  * The studio: chats on the left, the page (conversation + preview) beside them.
- * Below 1024 px the sidebar folds into one row: New chat, and a native
+ * Below 1280 px the sidebar folds into one row: New chat, and a native
  * <details> that opens the same list (no JavaScript needed).
  */
 export default function StudioLayout({ children }: LayoutProps<"/">) {
   return (
     <>
       <SiteHeader active="studio" />
-      <div className="grid gap-4 lg:min-h-0 lg:flex-1 lg:grid-cols-[19rem_1fr] lg:grid-rows-[minmax(0,1fr)]">
-        <StudioPanel label="Chats" className="hidden lg:block" innerClassName="flex flex-col">
+      <div className="grid gap-4 xl:min-h-0 xl:flex-1 xl:grid-cols-[19rem_1fr] xl:grid-rows-[minmax(0,1fr)]">
+        <StudioPanel label="Chats" className="hidden xl:block" innerClassName="flex flex-col">
           {newChat}
           <h2 className={`mt-8 border-b border-line-soft pb-3 ${recentLabel}`}>Recent</h2>
           <div className="-mx-2 mt-2 min-h-0 flex-1 overflow-y-auto px-2">
@@ -46,7 +46,7 @@ export default function StudioLayout({ children }: LayoutProps<"/">) {
           <Barcode value="ADMUSE-STUDIO-CHAT-HISTORY-2026" className="mt-4 h-5 w-32" />
         </StudioPanel>
 
-        <nav aria-label="Chats" className="flex flex-col gap-3 lg:hidden">
+        <nav aria-label="Chats" className="flex flex-col gap-3 xl:hidden">
           <div className="w-full sm:w-56">{newChat}</div>
           <details className="group rounded-panel border border-line">
             <summary
