@@ -9,6 +9,7 @@ import { ChatListSkeleton } from "@/components/studio/skeletons";
 import { StudioPanel } from "@/components/studio/studio-panel";
 import { requireUserId } from "@/lib/auth";
 import { listChats } from "@/lib/data/chats";
+import { SiteHeader } from "../_components/site-header";
 
 async function RecentChats() {
   const userId = await requireUserId();
@@ -31,36 +32,39 @@ const recentLabel = "font-display text-sm font-medium uppercase tracking-label t
  */
 export default function StudioLayout({ children }: LayoutProps<"/">) {
   return (
-    <div className="grid gap-4 lg:min-h-0 lg:flex-1 lg:grid-cols-[20rem_1fr] lg:grid-rows-[minmax(0,1fr)]">
-      <StudioPanel label="Chats" className="hidden lg:block" innerClassName="flex flex-col">
-        {newChat}
-        <h2 className={`mt-8 border-b border-line-soft pb-3 ${recentLabel}`}>Recent</h2>
-        <div className="-mx-2 mt-2 min-h-0 flex-1 overflow-y-auto px-2">
-          <Suspense fallback={<ChatListSkeleton />}>
-            <RecentChats />
-          </Suspense>
-        </div>
-        <Barcode value="ADMUSE-STUDIO" className="mt-4 h-6 w-32" />
-      </StudioPanel>
-
-      <nav aria-label="Chats" className="flex flex-col gap-3 lg:hidden">
-        <div className="w-full sm:w-56">{newChat}</div>
-        <details className="group rounded-panel border border-line">
-          <summary
-            className={`flex cursor-pointer list-none items-center justify-between rounded-panel px-4 py-3 [&::-webkit-details-marker]:hidden ${recentLabel} ${focusRing}`}
-          >
-            Recent chats
-            <ChevronDown aria-hidden className="size-5 transition group-open:rotate-180" strokeWidth={1.75} />
-          </summary>
-          <div className="border-t border-line-soft px-2 pb-2">
+    <>
+      <SiteHeader active="studio" />
+      <div className="grid gap-4 lg:min-h-0 lg:flex-1 lg:grid-cols-[19rem_1fr] lg:grid-rows-[minmax(0,1fr)]">
+        <StudioPanel label="Chats" className="hidden lg:block" innerClassName="flex flex-col">
+          {newChat}
+          <h2 className={`mt-8 border-b border-line-soft pb-3 ${recentLabel}`}>Recent</h2>
+          <div className="-mx-2 mt-2 min-h-0 flex-1 overflow-y-auto px-2">
             <Suspense fallback={<ChatListSkeleton />}>
               <RecentChats />
             </Suspense>
           </div>
-        </details>
-      </nav>
+          <Barcode value="ADMUSE-STUDIO-CHAT-HISTORY-2026" className="mt-4 h-5 w-32" />
+        </StudioPanel>
 
-      {children}
-    </div>
+        <nav aria-label="Chats" className="flex flex-col gap-3 lg:hidden">
+          <div className="w-full sm:w-56">{newChat}</div>
+          <details className="group rounded-panel border border-line">
+            <summary
+              className={`flex cursor-pointer list-none items-center justify-between rounded-panel px-4 py-3 [&::-webkit-details-marker]:hidden ${recentLabel} ${focusRing}`}
+            >
+              Recent chats
+              <ChevronDown aria-hidden className="size-5 transition group-open:rotate-180" strokeWidth={1.75} />
+            </summary>
+            <div className="border-t border-line-soft px-2 pb-2">
+              <Suspense fallback={<ChatListSkeleton />}>
+                <RecentChats />
+              </Suspense>
+            </div>
+          </details>
+        </nav>
+
+        {children}
+      </div>
+    </>
   );
 }

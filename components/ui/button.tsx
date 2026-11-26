@@ -15,10 +15,19 @@ const VARIANTS = {
 
 export type ButtonVariant = keyof typeof VARIANTS;
 
+const SIZES = {
+  md: "px-6",
+  /** Tighter sides, for rows of several pills (the studio's action rows). */
+  sm: "px-4",
+} as const;
+
+export type ButtonSize = keyof typeof SIZES;
+
 /** Classes for anything that should look like a button, e.g. a `<Link>`. */
-export function buttonStyles(variant: ButtonVariant = "secondary", className?: string) {
+export function buttonStyles(variant: ButtonVariant = "secondary", className?: string, size: ButtonSize = "md") {
   return cx(
-    "inline-flex h-10 items-center justify-center gap-2 rounded-full border px-6",
+    "inline-flex h-10 items-center justify-center gap-2 rounded-full border",
+    SIZES[size],
     "font-display text-sm font-semibold uppercase tracking-label whitespace-nowrap",
     "transition not-disabled:active:translate-y-px",
     focusRing,
@@ -30,6 +39,7 @@ export function buttonStyles(variant: ButtonVariant = "secondary", className?: s
 
 type ButtonProps = React.ComponentProps<"button"> & {
   variant?: ButtonVariant;
+  size?: ButtonSize;
   icon?: LucideIcon;
   /** While true the button is disabled, marked busy, and shows `pendingText`. */
   pending?: boolean;
@@ -38,6 +48,7 @@ type ButtonProps = React.ComponentProps<"button"> & {
 
 export function Button({
   variant = "secondary",
+  size = "md",
   icon: Icon,
   pending = false,
   pendingText,
@@ -52,7 +63,7 @@ export function Button({
       type={type}
       disabled={disabled || pending}
       aria-busy={pending || undefined}
-      className={buttonStyles(variant, className)}
+      className={buttonStyles(variant, className, size)}
       {...props}
     >
       {Icon && <Icon aria-hidden className="size-4" strokeWidth={2} />}

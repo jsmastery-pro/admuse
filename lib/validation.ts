@@ -12,7 +12,7 @@ export const UPLOAD_TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
 export function checkPrompt(prompt: string): string | null {
   const length = prompt.trim().length;
   if (length === 0) return "Describe the ad first.";
-  if (length > PROMPT_MAX) return `Keep it under ${PROMPT_MAX} characters (now ${length}).`;
+  if (length > PROMPT_MAX) return `Keep it to ${PROMPT_MAX} characters or fewer (now ${length}).`;
   return null;
 }
 

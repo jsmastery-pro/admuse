@@ -20,7 +20,7 @@ export function StudioPanel({ label, id, className, innerClassName, children }: 
       aria-label={label}
       className={cx("scroll-mt-4 rounded-panel border border-line p-3", className)}
     >
-      <CornerFrame size="lg" className={cx("h-full p-6 md:p-8", innerClassName)}>
+      <CornerFrame size="lg" className={cx("h-full px-3 py-8", innerClassName)}>
         {children}
       </CornerFrame>
     </section>
