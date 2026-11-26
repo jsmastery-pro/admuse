@@ -1,6 +1,6 @@
 # 02 · Studio (UI on sample data)
 
-Status: approved
+Status: done
 
 <!-- review → approved → done, or dropped. Only the user approves. -->
 
@@ -215,7 +215,7 @@ A developer opens `/` and sees a new-chat studio: a sidebar of recent chats, a c
 - [x] 5. Empty state: upload drop zone, variations, composer, cost line and validation (check: wrong type and 11 MB file each show their errors; a valid input shows the notice).
 - [x] 6. Phones: the collapsed sidebar, the stacked panels and scroll-to-preview (check: 390 px emulated, `scrollWidth === 390` on every page).
 - [x] 7. Compare with the design at 1440 px and 390 px, list the differences, fix, repeat (check: screenshots and the difference list in Result).
-- [ ] 8. Final checks: lint, typecheck, build, the raw-value grep, the contract grep (check: outputs in Verification).
+- [x] 8. Final checks: lint, typecheck, build, the raw-value grep, the contract grep (check: outputs in Verification).
 
 ## Files
 
@@ -278,8 +278,61 @@ A developer opens `/` and sees a new-chat studio: a sidebar of recent chats, a c
 
 ## Result
 
-(Filled at close-out.)
+**Shipped** (branch `02-studio`, commits 69e4036 → this one):
+- **Studio:** `/` (new chat) and `/c/[chatId]` (saved chat), with loading, not-found and error states.
+- **Ad states:** all four (waiting, generating, done, failed), with status text built from the ads' statuses, a header usage pill counted from the sample ledger, the preview with 1:1 / 4:5 / 16:9 and download, and client-side validation.
+- **Data layer:** `lib/data/` (types, `listChats`, `getChat`, `getUsage`) over an in-memory sample store, plus a `requireUserId()` placeholder.
+
+**Verified:**
+- lint, typecheck and build all pass.
+- Every page has `scrollWidth` equal to the viewport at 390, 820, 1024, 1280 and 1440 px.
+- Interaction checks pass: selecting an ad marks both copies; 16:9 reframes the preview to 1.778 and the download URL becomes `w=1920&h=1080`; a GIF, an 11 MB file, an empty prompt and a 501-character prompt each show their error; valid input shows the notice.
+- The 16:9 download returns `content-disposition: attachment`.
+
+**Differences from the plan, and why:**
+- **Not-found is a 200, not a 404.** Under Cache Components the chat page has to stream (params are runtime data), and once streaming starts the status is fixed at 200; Next adds `noindex` (`loading.md` → Status codes). The invariant still holds: in the production build, `chat_other` (someone else's) and `chat_nope` (missing) return identical HTML. The only differences are React's render IDs and stream offsets. Real 404 statuses come with route handlers, which don't stream.
+- **The header isn't in `(app)/layout.tsx`.** Reading the URL (`useSelectedLayoutSegment`) in a layout needs a Suspense boundary on dynamic routes. Instead, `app/(app)/_components/site-header.tsx` takes `active`, and each section's layout renders it (the studio passes `"studio"`). The header stays in the static shell, and only the usage number streams in.
+- **Breakpoints:** the three-column, viewport-filling studio and the single-row header start at **1280 px**, not 1024. At 1024 the header needs about 1170 px and the conversation column was squeezed to about 160 px. From 768 to 1279 px the studio shows the folded sidebar, then the conversation and preview side by side.
+- **Design-system changes beyond the plan:**
+  - **`Button`:** `size="sm"` (px-4), so the design's four-pill rows fit on one line.
+  - **`Input`:** a `leading` slot, for the "+" that opens the file picker.
+  - **`Barcode`:** a `size` prop. A bug: callers' size classes competed with the default `h-44 w-5`, and the default won.
+  - **`Avatar`:** 40 px below `md`.
+  - **`AppHeader`:** tighter gaps and padding on phones, so the logo, usage pill and avatar share one row.
+- **Header avatar:** no chevron. It's a link to `/profile`, not a menu, so a chevron would promise one.
+- **Usage pill on phones:** "3 LEFT" without the zap icon (the icon cost the 24 px the row needed).
+- **Waiting tile:** `CornerFrame` is `relative`, so positioning it `absolute` collapsed it. It's now wrapped in an absolute box.
+- **Panel padding** is 12 px at the sides and 32 px top and bottom, measured from the design. The brackets sit in the corners and never touch content.
+- **Retry** is "Retry failed", a small secondary pill under the tiles, which shows the notice.
+
+**Known differences from the design (accepted):**
+- **The assistant's text** is status text ("Here are 2 ads."). The design's "Got it… Prefer any specific style or mood?" would imply a language model we don't have.
+- **Two variations, not three:** the sample user is on Free (Pro gets 4).
+- **No bell, no "…" menus** (no data source), and the usage pill replaces "240 CREDITS".
+- **Preview thumbnails** show only when the selected ad's prompt made more than one ad. The perfume chat selects the edit result, which has no siblings.
+- **The preview image** fills the width, so a tall panel leaves space between the image and the actions.
+- **The logo mark** is plan 01's three strokes; the studio design draws a different mark.
+- **The conversation** opens scrolled to the latest message.
+- **Placeholder photos** don't match the design's Lumière bottle.
+
+**Placeholder photos** (Unsplash, in `lib/data/sample/photos.ts`):
+- Products:
+  - perfume `1458538977777-0549b2370168`
+  - sneaker `1525966222134-fcfa99b8ae77`
+  - headphones `1546435770-a3e426bf472b`
+  - skincare `1617897903246-719242758050`
+  - coffee `1514432324607-a09d9b4aefdd`
+- Ads:
+  - perfume `1588405748880-12d1d2a59f75`, `1608528577891-eb055944f2e7`, `1557170334-a9632e77c6e4`
+  - skincare `1612817288484-6f916006741a`
+  - coffee `1509042239860-f550ce710b93`, `1495474472287-4d71bcdd2085`
+- Avatar: `1624996658795-2930ad6e90aa`.
+- I passed over photos with prominent brand logos (Chanel, Nike, Versace).
+
+**Pre-existing, not fixed:** `/design-system` logs "two children with the same key, `Disabled`" (from `StateRow` captions).
+
+**One prompt that would have done this in one pass:** "Build the studio from the attached design on sample data behind `lib/data/` (view types, functions take `userId`), with `requireUserId()` as a placeholder. Use Unsplash placeholders without brand logos. Generate, Send and Retry validate and then say generation isn't connected. Pass the header's active section from each layout rather than reading the URL. Use three columns and a single-row header from 1280 px only. Expect streamed not-found pages to be 200 with `noindex`."
 
 ## What we learned
 
-(Filled at close-out.)
+A data contract is a seam: when components only ever see view types, the sample store, and later Postgres, is a detail behind four functions. A grep can prove it (components import only `lib/data/types`). Under streaming, "not yours and not found look the same" is a property of the response body, not the status code. The status is fixed when the shell is sent, so we proved the invariant by diffing two production responses rather than reading a number.
