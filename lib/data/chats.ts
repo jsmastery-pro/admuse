@@ -9,7 +9,9 @@
  */
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import type { MessageAction } from "@/lib/generated/prisma/client";
+import { Prisma, type MessageAction } from "@/lib/generated/prisma/client";
+import type { ConfirmedPhoto } from "@/lib/cloudinary/uploads";
+import { chatTitle } from "@/lib/validation";
 import type { Ad, Chat, ChatSummary, Message } from "./types";
 import { altFor, toFormats, toProductPhoto } from "./images";
 
@@ -111,3 +113,79 @@ const ACTION_LABELS: Record<MessageAction, string> = {
   background: "Background",
   remove: "Remove",
 };
+
+/* Writes */
+
+export type NewChat = {
+  /** A photo `confirmUpload` checked with Cloudinary for this same user. */
+  photo: ConfirmedPhoto;
+  /** Already validated (1 to 500 characters). */
+  prompt: string;
+  /** The browser's uuid for this press of Generate. */
+  idempotencyKey: string;
+};
+
+export type NewChatResult =
+  | { ok: true; chatId: string; repeat: boolean }
+  | { ok: false; reason: "photo_in_use" | "account_deleted" };
+
+class AccountDeleted extends Error {}
+
+/** Invariant 10 for transactions: 5 s to get a connection and BEGIN (Prisma's default 2 s is too tight for a remote database), 10 s to finish. */
+const TX_LIMITS = { maxWait: 5_000, timeout: 10_000 };
+
+/**
+ * Save a new chat with its product photo and first prompt, in one transaction:
+ * User (inserted on the first write), Chat, the upload Asset, the generate Message.
+ * Either all four exist or none do. No network call happens inside (invariant 5):
+ * the caller confirmed the photo with Cloudinary before calling this.
+ *
+ * Idempotent (invariant 3): a repeat with the same key (double click, retry after a
+ * timeout, a crash after commit) hits a unique index, rolls back, and returns the
+ * chat the first attempt made. The key is looked up by `userId` too, so one user's
+ * key can never return another user's chat. Lesson 7 adds the jobs and the charge here.
+ */
+export async function createChatWithPhoto(userId: string, input: NewChat): Promise<NewChatResult> {
+  const { photo, prompt, idempotencyKey } = input;
+  try {
+    const chatId = await prisma.$transaction(async (tx) => {
+      // INSERT … ON CONFLICT DO NOTHING: two first writes at once can't collide on the User row.
+      await tx.user.createMany({ data: [{ id: userId }], skipDuplicates: true });
+      const user = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { deletedAt: true } });
+      if (user.deletedAt) throw new AccountDeleted();
+
+      const chat = await tx.chat.create({ data: { userId, title: chatTitle(prompt) }, select: { id: true } });
+      const asset = await tx.asset.create({
+        data: {
+          chatId: chat.id,
+          userId,
+          kind: "upload",
+          publicId: photo.publicId,
+          cloudinaryAssetId: photo.cloudinaryAssetId,
+          width: photo.width,
+          height: photo.height,
+          bytes: photo.bytes,
+          format: photo.format,
+        },
+        select: { id: true },
+      });
+      await tx.message.create({
+        data: { chatId: chat.id, userId, action: "generate", text: prompt.trim(), photoAssetId: asset.id, idempotencyKey },
+      });
+      return chat.id;
+    }, TX_LIMITS);
+    return { ok: true, chatId, repeat: false };
+  } catch (error) {
+    if (error instanceof AccountDeleted) return { ok: false, reason: "account_deleted" };
+    if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002")) throw error;
+
+    // A unique index refused the write: either this exact press already saved a chat…
+    const earlier = await prisma.message.findUnique({
+      where: { userId_idempotencyKey: { userId, idempotencyKey } },
+      select: { chatId: true },
+    });
+    if (earlier) return { ok: true, chatId: earlier.chatId, repeat: true };
+    // …or the photo (`Asset.publicId`) was already sent in another chat.
+    return { ok: false, reason: "photo_in_use" };
+  }
+}

@@ -14,7 +14,7 @@ import "dotenv/config";
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@/lib/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
-import { getChat, listChats } from "@/lib/data/chats";
+import { createChatWithPhoto, getChat, listChats } from "@/lib/data/chats";
 
 type Tx = Prisma.TransactionClient;
 
@@ -266,9 +266,65 @@ async function ownership() {
   report((await getChat(seedUser, "not-a-uuid")) === null, "A malformed chat id", "null (404), never sent to Postgres");
 }
 
+/**
+ * Saving a new chat (plan 06) with the real `createChatWithPhoto`. These commit, so they
+ * run as a throwaway user that is deleted at the end (the cascade removes every row).
+ */
+async function newChats() {
+  console.log("\nSaving a new chat (plan 06):");
+  const user = `check_new_${randomUUID()}`;
+  const other = `check_new_${randomUUID()}`;
+  const photo = (id = randomUUID()) => ({
+    publicId: `users/${user}/uploads/${id}`,
+    cloudinaryAssetId: `check-${id}`,
+    format: "jpg" as const,
+    bytes: 1000,
+    width: 100,
+    height: 100,
+  });
+  const rows = async (userId: string) => ({
+    chats: await prisma.chat.count({ where: { userId } }),
+    assets: await prisma.asset.count({ where: { userId } }),
+    messages: await prisma.message.count({ where: { userId } }),
+  });
+
+  try {
+    const key = randomUUID();
+    const input = { photo: photo(), prompt: "Perfume on white silk, soft morning light", idempotencyKey: key };
+    const first = await createChatWithPhoto(user, input);
+    report(first.ok && !first.repeat, "A new chat saves chat, photo and prompt", JSON.stringify(await rows(user)));
+
+    const again = await Promise.all([createChatWithPhoto(user, input), createChatWithPhoto(user, input)]);
+    const sameChat = again.every((r) => r.ok && r.repeat && first.ok && r.chatId === first.chatId);
+    const after = await rows(user);
+    report(
+      sameChat && after.chats === 1 && after.assets === 1 && after.messages === 1,
+      "The same key twice at once returns the same chat and writes nothing",
+      JSON.stringify(after),
+    );
+
+    const reused = await createChatWithPhoto(user, { ...input, idempotencyKey: randomUUID() });
+    report(!reused.ok && reused.reason === "photo_in_use", "The same photo with a new key", JSON.stringify(reused));
+
+    const stolenKey = await createChatWithPhoto(other, { ...input, photo: photo() });
+    report(
+      stolenKey.ok && !stolenKey.repeat && first.ok && stolenKey.chatId !== first.chatId,
+      "Another user with the same key gets their own chat",
+      stolenKey.ok ? "a new chat" : JSON.stringify(stolenKey),
+    );
+
+    await prisma.user.update({ where: { id: user }, data: { deletedAt: new Date() } });
+    const deleted = await createChatWithPhoto(user, { ...input, photo: photo(), idempotencyKey: randomUUID() });
+    report(!deleted.ok && deleted.reason === "account_deleted", "A deleted account can't write", JSON.stringify(deleted));
+  } finally {
+    await prisma.user.deleteMany({ where: { id: { in: [user, other] } } });
+  }
+}
+
 async function main() {
   await refusals();
   await cascade();
+  await newChats();
   await ownership();
   console.log(failures === 0 ? "\nAll checks passed." : `\n${failures} check(s) failed.`);
   process.exitCode = failures === 0 ? 0 : 1;
