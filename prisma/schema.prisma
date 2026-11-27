@@ -1,0 +1,164 @@
+// The agreed data model: docs/data-model.md. Change it only with the user, and with a migration.
+// CHECK constraints live in the migration SQL (Prisma cannot express them).
+
+generator client {
+  provider        = "prisma-client"
+  output          = "../lib/generated/prisma"
+  previewFeatures = ["partialIndexes"]
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum MessageAction {
+  generate
+  edit
+  background
+  remove
+}
+
+enum AssetKind {
+  upload
+  result
+}
+
+enum GenerationAction {
+  generate
+  edit
+  background
+  remove
+  fill
+  upscale
+}
+
+enum GenerationStatus {
+  queued
+  running
+  succeeded
+  failed
+}
+
+model User {
+  id        String    @id
+  createdAt DateTime  @default(now()) @db.Timestamptz
+  deletedAt DateTime? @db.Timestamptz
+
+  chats       Chat[]
+  messages    Message[]
+  assets      Asset[]
+  generations Generation[]
+  usageMonths UsageMonth[]
+}
+
+model Chat {
+  id              String   @id @default(uuid(7)) @db.Uuid
+  userId          String
+  title           String
+  selectedAssetId String?  @db.Uuid
+  createdAt       DateTime @default(now()) @db.Timestamptz
+  updatedAt       DateTime @default(now()) @db.Timestamptz
+
+  user          User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  selectedAsset Asset? @relation("SelectedAsset", fields: [selectedAssetId, id], references: [id, chatId], onDelete: NoAction, onUpdate: NoAction)
+
+  messages    Message[]
+  assets      Asset[]      @relation("ChatAssets")
+  generations Generation[]
+
+  @@unique([id, userId])
+  @@index([userId, updatedAt(sort: Desc)])
+}
+
+model Message {
+  id             String        @id @default(uuid(7)) @db.Uuid
+  chatId         String        @db.Uuid
+  userId         String
+  action         MessageAction
+  text           String?
+  photoAssetId   String?       @db.Uuid
+  sourceAssetId  String?       @db.Uuid
+  idempotencyKey String
+  createdAt      DateTime      @default(now()) @db.Timestamptz
+
+  user        User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  chat        Chat   @relation(fields: [chatId, userId], references: [id, userId], onDelete: NoAction, onUpdate: NoAction)
+  photoAsset  Asset? @relation("MessagePhoto", fields: [photoAssetId, chatId], references: [id, chatId], onDelete: NoAction, onUpdate: NoAction)
+  sourceAsset Asset? @relation("MessageSource", fields: [sourceAssetId, chatId], references: [id, chatId], onDelete: NoAction, onUpdate: NoAction)
+
+  generations Generation[]
+
+  @@unique([userId, idempotencyKey])
+  @@index([chatId, createdAt])
+}
+
+model Asset {
+  id                String    @id @default(uuid(7)) @db.Uuid
+  chatId            String    @db.Uuid
+  userId            String
+  kind              AssetKind
+  parentId          String?   @db.Uuid
+  generationId      String?   @unique @db.Uuid
+  publicId          String    @unique
+  cloudinaryAssetId String    @unique
+  width             Int
+  height            Int
+  bytes             Int
+  format            String
+  headline          String?
+  createdAt         DateTime  @default(now()) @db.Timestamptz
+
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  chat       Chat        @relation("ChatAssets", fields: [chatId, userId], references: [id, userId], onDelete: NoAction, onUpdate: NoAction)
+  parent     Asset?      @relation("AssetTree", fields: [parentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  children   Asset[]     @relation("AssetTree")
+  generation Generation? @relation("GenerationResult", fields: [generationId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  selectedBy      Chat[]       @relation("SelectedAsset")
+  photoFor        Message[]    @relation("MessagePhoto")
+  sourceFor       Message[]    @relation("MessageSource")
+  generationsFrom Generation[] @relation("GenerationSource")
+
+  @@unique([id, chatId])
+}
+
+model Generation {
+  id             String           @id @default(uuid(7)) @db.Uuid
+  chatId         String           @db.Uuid
+  userId         String
+  messageId      String?          @db.Uuid
+  action         GenerationAction
+  sourceAssetId  String           @db.Uuid
+  status         GenerationStatus @default(queued)
+  cost           Int
+  usageMonth     DateTime         @db.Date
+  idempotencyKey String
+  providerTaskId String?          @unique
+  error          String?
+  createdAt      DateTime         @default(now()) @db.Timestamptz
+  startedAt      DateTime?        @db.Timestamptz
+  finishedAt     DateTime?        @db.Timestamptz
+
+  user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  chat        Chat       @relation(fields: [chatId, userId], references: [id, userId], onDelete: NoAction, onUpdate: NoAction)
+  message     Message?   @relation(fields: [messageId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  sourceAsset Asset      @relation("GenerationSource", fields: [sourceAssetId, chatId], references: [id, chatId], onDelete: NoAction, onUpdate: NoAction)
+  usage       UsageMonth @relation(fields: [userId, usageMonth], references: [userId, month], onDelete: NoAction, onUpdate: NoAction)
+  result      Asset?     @relation("GenerationResult")
+
+  @@unique([userId, idempotencyKey])
+  @@index([messageId])
+  @@index([createdAt], map: "Generation_live_createdAt_idx", where: raw("status = ANY (ARRAY['queued'::\"GenerationStatus\", 'running'::\"GenerationStatus\"])"))
+  @@unique([sourceAssetId, action], map: "Generation_one_rendition_key", where: raw("action = ANY (ARRAY['fill'::\"GenerationAction\", 'upscale'::\"GenerationAction\"]) AND status = ANY (ARRAY['queued'::\"GenerationStatus\", 'running'::\"GenerationStatus\", 'succeeded'::\"GenerationStatus\"])"))
+}
+
+model UsageMonth {
+  userId String
+  month  DateTime @db.Date
+  used   Int      @default(0)
+
+  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  generations Generation[]
+
+  @@id([userId, month])
+}

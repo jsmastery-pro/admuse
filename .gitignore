@@ -43,3 +43,6 @@ next-env.d.ts
 
 # Clerk CLI link and claim files (private)
 .clerk/
+
+# prisma client (rebuilt by `npm install` → postinstall)
+/lib/generated/
