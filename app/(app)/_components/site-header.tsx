@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import { AppHeader, type HeaderSection } from "@/components/ui/app-header";
+import { InlineError } from "@/components/studio/inline-error";
 import { UsagePill, UsagePillSkeleton } from "@/components/studio/usage-pill";
 import { requireUserId } from "@/lib/auth";
 import { getUsage } from "@/lib/data/usage";
@@ -24,9 +25,11 @@ export function SiteHeader({ active }: { active: HeaderSection }) {
       active={active}
       actions={
         <>
-          <Suspense fallback={<UsagePillSkeleton />}>
-            <HeaderUsage />
-          </Suspense>
+          <InlineError message="Usage unavailable.">
+            <Suspense fallback={<UsagePillSkeleton />}>
+              <HeaderUsage />
+            </Suspense>
+          </InlineError>
           <div className="flex xl:hidden">
             <AccountMenu place="header" />
           </div>

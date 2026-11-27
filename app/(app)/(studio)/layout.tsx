@@ -5,6 +5,7 @@ import { Barcode } from "@/components/ui/barcode";
 import { buttonStyles } from "@/components/ui/button";
 import { focusRing } from "@/components/ui/styles";
 import { ChatNav } from "@/components/studio/chat-nav";
+import { InlineError } from "@/components/studio/inline-error";
 import { ChatListSkeleton } from "@/components/studio/skeletons";
 import { StudioPanel } from "@/components/studio/studio-panel";
 import { requireUserId } from "@/lib/auth";
@@ -40,9 +41,11 @@ export default function StudioLayout({ children }: LayoutProps<"/">) {
           {newChat}
           <h2 className={`mt-8 border-b border-line-soft pb-3 ${recentLabel}`}>Recent</h2>
           <div className="-mx-2 mt-2 min-h-0 flex-1 overflow-y-auto px-2">
-            <Suspense fallback={<ChatListSkeleton />}>
-              <RecentChats />
-            </Suspense>
+            <InlineError message="Couldn't load your chats.">
+              <Suspense fallback={<ChatListSkeleton />}>
+                <RecentChats />
+              </Suspense>
+            </InlineError>
           </div>
           <Barcode value="ADMUSE-STUDIO-CHAT-HISTORY-2026" size="h-5 w-32" className="mt-4" />
           <div className="mt-4 border-t border-line-soft pt-4">
@@ -60,9 +63,11 @@ export default function StudioLayout({ children }: LayoutProps<"/">) {
               <ChevronDown aria-hidden className="size-5 transition group-open:rotate-180" strokeWidth={1.75} />
             </summary>
             <div className="border-t border-line-soft px-2 pb-2">
-              <Suspense fallback={<ChatListSkeleton />}>
-                <RecentChats />
-              </Suspense>
+              <InlineError message="Couldn't load your chats.">
+                <Suspense fallback={<ChatListSkeleton />}>
+                  <RecentChats />
+                </Suspense>
+              </InlineError>
             </div>
           </details>
         </nav>
