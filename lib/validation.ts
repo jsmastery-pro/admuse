@@ -16,6 +16,21 @@ export function checkPrompt(prompt: string): string | null {
   return null;
 }
 
+export const TITLE_MAX = 60;
+
+/**
+ * A new chat's title: its first prompt, on one line, cut at the last word boundary
+ * within 60 characters (an ellipsis marks the cut). A single very long word is cut
+ * mid-word. Always 1 to 61 characters for a valid prompt; the database allows 1 to 80.
+ */
+export function chatTitle(prompt: string): string {
+  const text = prompt.trim().replace(/\s+/g, " ");
+  if (text.length <= TITLE_MAX) return text;
+  const cut = text.slice(0, TITLE_MAX + 1);
+  const space = cut.lastIndexOf(" ");
+  return `${(space > 0 ? cut.slice(0, space) : text.slice(0, TITLE_MAX)).replace(/[\s.,;:!?-]+$/, "")}…`;
+}
+
 /** Returns an error message, or null when the file is an allowed photo. */
 export function checkUpload(file: { type: string; size: number } | null): string | null {
   if (!file) return "Add a product photo first.";
