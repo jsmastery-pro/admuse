@@ -8,7 +8,11 @@ type ImageTileProps = {
   sizes: string;
   radius?: "tile" | "media";
   priority?: boolean;
-  /** Skip Next's optimizer, e.g. for a local `blob:` preview of an upload. */
+  /**
+   * Skip Next's optimizer, e.g. for a local `blob:` preview of an upload. Always skipped
+   * for Cloudinary: it already resizes and picks the format, and `/_next/image` must not
+   * cache private photos.
+   */
   unoptimized?: boolean;
   /** Size and aspect ratio, e.g. "aspect-4/5 w-full". */
   className?: string;
@@ -30,7 +34,7 @@ export function ImageTile({ src, alt, sizes, radius = "tile", priority, unoptimi
         fill
         sizes={sizes}
         priority={priority}
-        unoptimized={unoptimized}
+        unoptimized={unoptimized || src.startsWith("https://res.cloudinary.com/")}
         className="object-cover"
       />
     </div>
