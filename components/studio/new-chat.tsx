@@ -6,6 +6,7 @@ import { Barcode } from "@/components/ui/barcode";
 import { Button } from "@/components/ui/button";
 import { ChoicePills } from "@/components/ui/choice-pills";
 import { IconButton } from "@/components/ui/icon-button";
+import { thinScrollbar } from "@/components/ui/styles";
 import { Tag } from "@/components/ui/tag";
 import type { Usage } from "@/lib/data/types";
 import { checkPrompt, checkUpload } from "@/lib/validation";
@@ -57,7 +58,7 @@ export function NewChat({ usage }: { usage: Usage }) {
 
   return (
     <div className="grid gap-4 md:grid-cols-2 xl:min-h-0 xl:grid-cols-[1fr_30rem] xl:grid-rows-[minmax(0,1fr)]">
-      <StudioPanel label="New chat" innerClassName="flex flex-col gap-5 xl:overflow-y-auto">
+      <StudioPanel label="New chat" innerClassName={`flex flex-col gap-5 xl:overflow-y-auto ${thinScrollbar}`}>
         <Tag tone="sand" icon={Zap} className="self-start">
           AI product ad generator
         </Tag>

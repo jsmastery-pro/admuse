@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Crop, Pencil, Plus, RotateCcw, Sparkles, Zap } from "lucide-react";
 import { Button, buttonStyles } from "@/components/ui/button";
+import { thinScrollbar } from "@/components/ui/styles";
 import { ImageTile } from "@/components/ui/image-tile";
 import { Tag } from "@/components/ui/tag";
 import type { Ad, AdFormat, Chat, Usage } from "@/lib/data/types";
@@ -105,7 +106,7 @@ export function ChatStudio({ chat, usage }: ChatStudioProps) {
           AI product ad generator
         </Tag>
 
-        <ol ref={listRef} className="-mx-1 space-y-6 px-1 xl:min-h-0 xl:flex-1 xl:overflow-y-auto">
+        <ol ref={listRef} className={`-mx-1 space-y-6 px-1 xl:min-h-0 xl:flex-1 xl:overflow-y-auto ${thinScrollbar}`}>
           {chat.messages.map((message) =>
             message.role === "user" ? (
               <MessageBubble key={message.id} role="user" createdAt={message.createdAt}>

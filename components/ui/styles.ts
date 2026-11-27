@@ -14,3 +14,10 @@ export const peerFocusRing =
 
 /** Dimmed and inert-looking. Pair hover styles with `not-disabled:` so they don't fire. */
 export const disabledLook = "disabled:cursor-not-allowed disabled:opacity-50";
+
+/**
+ * A thin scrollbar for scrolling panels (the conversation, the chat list): a soft line on a
+ * clear track, teal while the pointer is over the panel. Tailwind 4.3's own `scrollbar-*`
+ * utilities, so it follows the color tokens. Safari keeps its native overlay scrollbar.
+ */
+export const thinScrollbar = "scrollbar-thin scrollbar-thumb-line-soft hover:scrollbar-thumb-teal";

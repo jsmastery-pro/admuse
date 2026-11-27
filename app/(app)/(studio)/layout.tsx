@@ -3,7 +3,7 @@ import Link from "next/link";
 import { ChevronDown, Plus } from "lucide-react";
 import { Barcode } from "@/components/ui/barcode";
 import { buttonStyles } from "@/components/ui/button";
-import { focusRing } from "@/components/ui/styles";
+import { focusRing, thinScrollbar } from "@/components/ui/styles";
 import { ChatNav } from "@/components/studio/chat-nav";
 import { InlineError } from "@/components/studio/inline-error";
 import { ChatListSkeleton } from "@/components/studio/skeletons";
@@ -40,7 +40,7 @@ export default function StudioLayout({ children }: LayoutProps<"/">) {
         <StudioPanel label="Chats" className="hidden xl:block" innerClassName="flex flex-col">
           {newChat}
           <h2 className={`mt-8 border-b border-line-soft pb-3 ${recentLabel}`}>Recent</h2>
-          <div className="-mx-2 mt-2 min-h-0 flex-1 overflow-y-auto px-2">
+          <div className={`-mx-2 mt-2 min-h-0 flex-1 overflow-y-auto px-2 ${thinScrollbar}`}>
             <InlineError message="Couldn't load your chats.">
               <Suspense fallback={<ChatListSkeleton />}>
                 <RecentChats />
