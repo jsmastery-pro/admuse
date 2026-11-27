@@ -78,12 +78,12 @@ AdMuse has a real Postgres database holding the six tables in `docs/data-model.m
 
 ## Steps
 
-- [ ] 1. Commit `docs/data-model.md` and the pending AGENTS.md line (check: `git status` clean except new work).
-- [ ] 2. Install the six pinned packages; add `postinstall`, `db:seed` config and `check:db` scripts; git-ignore `lib/generated/` (check: `npm ls prisma @prisma/client @prisma/adapter-pg` shows 7.10.1).
-- [ ] 3. Create the database with `npx create-db`, put its `postgres://` URL in `.env` as `DATABASE_URL`, add `DATABASE_URL` and `SEED_USER_ID` to `.env.example`, and write `prisma7.config.ts` (check: `npx prisma migrate status` connects).
-- [ ] 4. Write `prisma/schema.prisma` (Appendix A); `migrate dev --name init --create-only`; append Appendix B to the SQL; apply; `prisma generate` (check: `migrate status` is up to date, and the SQL contains both partial indexes and 18 `CHECK`s).
-- [ ] 5. `lib/prisma.ts`: one `PrismaClient` with `PrismaPg`, kept on `globalThis` in dev (check: `typecheck`).
-- [ ] 6. `prisma/seed.ts`: the five chats for `SEED_USER_ID` and `chat_other` for `user_other`, with the content of `sample/store.ts`. Move the placeholder table to `lib/data/placeholders.ts` (check: the seed runs twice, and the row counts are the same after both runs).
+- [x] 1. Commit `docs/data-model.md` and the pending AGENTS.md line (check: `git status` clean except new work).
+- [x] 2. Install the six pinned packages; add `postinstall`, `db:seed` config and `check:db` scripts; git-ignore `lib/generated/` (check: `npm ls prisma @prisma/client @prisma/adapter-pg` shows 7.10.1).
+- [x] 3. Create the database with `npx create-db`, put its `postgres://` URL in `.env` as `DATABASE_URL`, add `DATABASE_URL` and `SEED_USER_ID` to `.env.example`, and write `prisma7.config.ts` (check: `npx prisma migrate status` connects).
+- [x] 4. Write `prisma/schema.prisma` (Appendix A); `migrate dev --name init --create-only`; append Appendix B to the SQL; apply; `prisma generate` (check: `migrate status` is up to date, and the SQL contains both partial indexes and 18 `CHECK`s).
+- [x] 5. `lib/prisma.ts`: one `PrismaClient` with `PrismaPg`, kept on `globalThis` in dev (check: `typecheck`).
+- [x] 6. `prisma/seed.ts`: the five chats for `SEED_USER_ID` and `chat_other` for `user_other`, with the content of `sample/store.ts`. Move the placeholder table to `lib/data/placeholders.ts` (check: the seed runs twice, and the row counts are the same after both runs).
 - [ ] 7. Rewrite `lib/data/chats.ts` and `usage.ts` on Prisma, add `lib/data/images.ts`, and delete `lib/data/sample/` and the `pause()` delays (check: `lint`, `typecheck`, `build`).
 - [ ] 8. `scripts/check-db.ts` (`npm run check:db`): inside a transaction it always rolls back, it inserts each kind of mismatched row and expects a refusal. It also checks that `listChats("user_other")` doesn't contain the seed account's chats and that `getChat(other, seededChatId)` is null (check: all ✅).
 - [ ] 9. Screenshots at 1440 and 390 px of `/`, `/c/<perfume>` and the other user's chat URL. Compare them with plan 02's screenshots (check: the same screens, and a 404 body for `chat_other`).
