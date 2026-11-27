@@ -2,9 +2,8 @@
  * The studio's data contract: what the UI receives, not how it is stored.
  *
  * Components import only these types. Pages get values from the functions in
- * `lib/data/` (every one takes `userId`). Today those read sample data; later
- * they run Prisma queries and map rows onto these same shapes, so no component
- * changes when the database arrives.
+ * `lib/data/` (every one takes `userId`), which run Prisma queries and map rows
+ * onto these shapes. Storage can change without any component changing.
  */
 
 /** The life of one generation (invariant 4: it only moves forward). */

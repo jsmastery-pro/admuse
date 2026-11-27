@@ -7,7 +7,8 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   images: {
-    // PLACEHOLDER photos on the design-system page (plan 01). Remove when they're replaced.
+    // PLACEHOLDER photos: the design-system page (plan 01) and the seeded dev chats (lib/data/placeholders.ts).
+    // Remove when Cloudinary serves every image.
     remotePatterns: [new URL("https://images.unsplash.com/**")],
   },
   turbopack: {
