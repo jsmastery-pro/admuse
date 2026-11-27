@@ -1,6 +1,6 @@
 # 05 · Database
 
-Status: approved
+Status: done
 
 <!-- review → approved → done, or dropped. Only the user approves. -->
 
@@ -87,7 +87,7 @@ AdMuse has a real Postgres database holding the six tables in `docs/data-model.m
 - [x] 7. Rewrite `lib/data/chats.ts` and `usage.ts` on Prisma, add `lib/data/images.ts`, and delete `lib/data/sample/` and the `pause()` delays (check: `lint`, `typecheck`, `build`).
 - [x] 8. `scripts/check-db.ts` (`npm run check:db`): inside a transaction it always rolls back, it inserts each kind of mismatched row and expects a refusal. It also checks that `listChats("user_other")` doesn't contain the seed account's chats and that `getChat(other, seededChatId)` is null (check: all ✅).
 - [x] 9. Screenshots at 1440 and 390 px of `/`, `/c/<perfume>` and the other user's chat URL. Compare them with plan 02's screenshots (check: the same screens, and a 404 body for `chat_other`).
-- [ ] 10. Close out: Result, What we learned, the index, and the proposed AGENTS.md lines.
+- [x] 10. Close out: Result, What we learned, the index, and the proposed AGENTS.md lines.
 
 ## Files
 
@@ -317,4 +317,34 @@ ALTER TABLE "UsageMonth" ADD CONSTRAINT "UsageMonth_used_nonnegative" CHECK ("us
 
 ## Result
 
+Built as planned on Prisma 7.10.1 and Prisma Postgres. **The data model went in exactly as written** (six tables, four enums, the composite "same chat" foreign keys, both partial indexes and the 18 CHECKs) in one migration, `20261127090449_init`. Nothing in it needed to change for Prisma.
+
+- **Database:** `migrate status` is clean. The seed account is `user_3MehIEfFU0SPCwaf7mnLHAqLxPY` (`SEED_USER_ID` in `.env`).
+- **Seed:** run 1 wrote User 2, Chat 6, Message 7, Asset 11, Generation 11, UsageMonth 2. Run 2 wrote nothing and printed "already seeded".
+- **Reads:** `lib/data/chats.ts` and `usage.ts` are Prisma queries that start with `where: { userId }`. `lib/data/images.ts` turns public ids into display data. `lib/data/sample/` is deleted.
+- **`npm run check:db`:** 18/18 ✅. Each forbidden write was refused by the constraint meant for it: `Asset_chatId_userId_fkey`, `Chat_selectedAssetId_id_fkey`, `Generation_sourceAssetId_chatId_fkey`, `Message_userId_idempotencyKey_key`, `Message_source_iff_not_generate`, `UsageMonth_used_nonnegative`, `Generation_error_iff_failed`, `Generation_userId_usageMonth_fkey` and `Generation_one_rendition_key`. A user delete cascades through all five tables. `lib/data` returns null for another user's chat, a missing one and a non-uuid. Every case rolls back, and the row counts are unchanged afterwards.
+- **Browser** (`next build && next start`, headless Chrome):
+  - Signed in as the seed account (a 5-minute Clerk sign-in ticket), the perfume, sneaker, skincare and home screens match plan 02 at 1440 and 390 px (`scrollWidth` 390). The pill shows "3 generations left" (7 used this month).
+  - Signed in as the test account, the sidebar is empty and the pill reads 10 left. The seed account's perfume URL, a random uuid and `not-a-uuid` all show the same body (same text hash). The seed account gets the same screen for `user_other`'s chat.
+- **Database down** (`DATABASE_URL` on a closed port): the header shows "Usage unavailable", the sidebar "Couldn't load your chats" and the page "Couldn't load this chat", each with a retry.
+- `lint`, `typecheck`, `npm test` (5/5) and `build` (with `check:auth`) pass.
+
+**Differences from the plan:**
+
+- **Seed order.** The first run was refused by `Message_sourceAssetId_chatId_fkey`: the edit message pointed at ad 1's result image before that image existed. The seed now writes each prompt in order: photo → message → jobs → results. The key caught a real ordering bug, and the transaction left nothing behind.
+- **Seed idempotency** is "skip an account whose sample chats exist", not `skipDuplicates` per table. A re-run can't half-insert, and it doesn't hide a conflict on another unique key.
+- **Placeholder public ids include an account hash** (`sample/<hash>/perfume-silk`). `Asset.publicId` is globally unique, so a second seeded account needs its own ids.
+- **Layout error boundaries (new).** `error.tsx` doesn't cover its own layout, so with the database down the sidebar and the pill took down the whole screen. `components/studio/inline-error.tsx` (`catchError` from `next/error`) now wraps both.
+- **`sslmode=verify-full`** in `.env`. `pg` already treated `require` that way and warned on every connection. Saying it explicitly keeps the behaviour and drops the warning.
+- A pill message with no text shows its action's name ("Background", "Remove"). No pills exist yet.
+
+**Spent:** 0 generations and 0 Cloudinary credits.
+
 ## What we learned
+
+- **The database caught the first bug before any app code ran.** The composite "same chat" foreign key refused the seed's out-of-order edit. That is the plan's principle in action: a mistake becomes a refused write, not wrong data.
+- **Error boundaries follow the tree, not the screen.** Moving reads from a static store to a network database means the layout can fail now too, and a route's `error.tsx` only catches below its layout. Every data read in a layout needs its own small boundary.
+- **Checking refusals needs one transaction per case.** After a refused statement, Postgres rejects everything else in that transaction. `check:db` builds a fixture, tries one write and rolls back, for each case.
+- **Testing as a real user doesn't need their password.** A short-lived Clerk sign-in ticket (Backend API) plus `signIn.create({ strategy: "ticket" })` signs a headless browser in as a given account in development.
+
+**One prompt that would have done this in one pass:** "Build `docs/data-model.md` as one Prisma 7 migration with the CHECKs appended to a `--create-only` migration. Seed the sample chats for `SEED_USER_ID` in one transaction, turn by turn so edits follow their sources, with deterministic ids. Switch `lib/data` to Prisma scoped by `userId`. Wrap every data read in a layout in its own `catchError` boundary. Prove the refusals and ownership with a rollback-only check script, then sign in as the seed account in a headless browser with a Clerk sign-in ticket for screenshots."
