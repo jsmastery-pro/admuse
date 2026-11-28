@@ -1,0 +1,182 @@
+/**
+ * npm run check:provider (plan 07): run the real job runner against the real Cloudinary
+ * account, as a throwaway user whose rows are deleted at the end.
+ *
+ *   1. A refused start (free): a job whose photo has an `asset_id` Cloudinary doesn't know.
+ *      Expect: the job fails with "refused: …", no task id, nothing billed.
+ *   2. One real generation (asks first; `--yes` skips the question): a product photo is
+ *      uploaded as a private check image, then `runJob` starts, checks, renames and
+ *      completes it. Expect: succeeded, a private result at `generations/<id>`, an unsigned
+ *      URL refused (401) and a signed one served (200). Spends 1 generation.
+ *
+ * The runner logs the model Cloudinary picked and the credits it reported.
+ * Everything made in Cloudinary and in Postgres is deleted at the end.
+ */
+import "dotenv/config";
+import { randomBytes, randomUUID } from "node:crypto";
+import { createInterface } from "node:readline/promises";
+import { credentials, describe, sdk, withTimeout } from "@/lib/cloudinary/client";
+import { resultPublicId } from "@/lib/cloudinary/generation";
+import { signedRenditionUrl } from "@/lib/cloudinary/urls";
+import { monthOf } from "@/lib/data/usage";
+import { runJob } from "@/lib/jobs/run";
+import { prisma } from "@/lib/prisma";
+
+/** A product photo to start from: the seed's perfume placeholder (Unsplash, free licence). */
+const PRODUCT_URL = "https://images.unsplash.com/photo-1458538977777-0549b2370168?w=1000&q=80";
+const PROMPT = "On white silk in soft morning light, minimal and luxurious";
+const TIMEOUT_MS = 30_000;
+
+let failures = 0;
+function report(ok: boolean, label: string, detail: string) {
+  if (!ok) failures++;
+  console.log(`${ok ? "✅" : "❌"} ${label} — ${detail}`);
+}
+
+/** A user, chat, photo row, message and one queued job, the way `createChat` saves them. */
+async function queueJob(userId: string, photo: { publicId: string; assetId: string; width: number; height: number; bytes: number }) {
+  const month = monthOf(new Date());
+  // Both cases use the same throwaway user: insert it (and its month) only once.
+  await prisma.user.createMany({ data: [{ id: userId }], skipDuplicates: true });
+  await prisma.usageMonth.createMany({ data: [{ userId, month }], skipDuplicates: true });
+  const chat = await prisma.chat.create({ data: { userId, title: "check:provider" } });
+  const asset = await prisma.asset.create({
+    data: {
+      chatId: chat.id,
+      userId,
+      kind: "upload",
+      publicId: photo.publicId,
+      cloudinaryAssetId: photo.assetId,
+      width: photo.width,
+      height: photo.height,
+      bytes: photo.bytes,
+      format: "jpg",
+    },
+  });
+  const message = await prisma.message.create({
+    data: { chatId: chat.id, userId, action: "generate", text: PROMPT, photoAssetId: asset.id, idempotencyKey: randomUUID() },
+  });
+  return prisma.generation.create({
+    data: {
+      chatId: chat.id,
+      userId,
+      messageId: message.id,
+      action: "generate",
+      sourceAssetId: asset.id,
+      cost: 0,
+      usageMonth: month,
+      idempotencyKey: randomUUID(),
+    },
+  });
+}
+
+async function refusedStart(userId: string) {
+  console.log("1 · A refused start (costs nothing)");
+  const job = await queueJob(userId, {
+    publicId: `checks/provider/${randomUUID()}`,
+    assetId: randomBytes(16).toString("hex"), // a well-formed asset id no one has
+    width: 10,
+    height: 10,
+    bytes: 100,
+  });
+  const began = Date.now();
+  await runJob(userId, job.id);
+  const after = await prisma.generation.findUniqueOrThrow({ where: { id: job.id } });
+  report(
+    after.status === "failed" && (after.error ?? "").startsWith("refused:") && after.providerTaskId === null,
+    "Cloudinary refuses a photo it doesn't have, and the job fails without a task",
+    `${after.status}, "${after.error}", task ${after.providerTaskId ?? "none"}, ${Date.now() - began} ms`,
+  );
+}
+
+async function ask(): Promise<boolean> {
+  if (process.argv.includes("--yes")) return true;
+  const rl = createInterface({ input: process.stdin, output: process.stdout });
+  const answer = await rl.question("\n2 · Spend 1 real Image Generation run? Type yes to continue: ");
+  rl.close();
+  return answer.trim().toLowerCase() === "yes";
+}
+
+async function realGeneration(userId: string, cleanup: string[]) {
+  console.log("\n2 · One real generation");
+  const photoId = `checks/provider/${randomUUID()}`;
+  const uploaded = (await withTimeout(
+    sdk().uploader.upload(PRODUCT_URL, { public_id: photoId, type: "authenticated", overwrite: false, resource_type: "image" }),
+    TIMEOUT_MS,
+    "upload check photo",
+  )) as unknown as { asset_id: string; width: number; height: number; bytes: number };
+  cleanup.push(photoId);
+  report(true, "Uploaded a private product photo", `${photoId} (${uploaded.width}×${uploaded.height})`);
+
+  const job = await queueJob(userId, {
+    publicId: photoId,
+    assetId: uploaded.asset_id,
+    width: uploaded.width,
+    height: uploaded.height,
+    bytes: uploaded.bytes,
+  });
+  const publicId = resultPublicId(job.id);
+  cleanup.push(publicId);
+
+  const began = Date.now();
+  await runJob(userId, job.id);
+  const after = await prisma.generation.findUniqueOrThrow({ where: { id: job.id }, include: { result: true } });
+  report(
+    after.status === "succeeded" && after.result !== null && after.providerTaskId !== null,
+    "The job ran start → check → rename → complete",
+    `${after.status} in ${Math.round((Date.now() - began) / 1000)} s${after.error ? `, "${after.error}"` : ""}`,
+  );
+  if (!after.result) return;
+  const result = after.result;
+  report(
+    result.kind === "result" && result.parentId === job.sourceAssetId && result.publicId === publicId,
+    "The result is its own Asset, child of the photo, at generations/<id>",
+    `${result.width}×${result.height} ${result.format}, ${Math.round(result.bytes / 1024)} KB`,
+  );
+
+  const stored = (await withTimeout(
+    sdk().api.resource(publicId, { resource_type: "image", type: "authenticated" }),
+    TIMEOUT_MS,
+    "read result",
+  )) as { type: string; tags?: string[] };
+  report(stored.type === "authenticated", "Cloudinary holds it as a private image", `type ${stored.type}, tags ${stored.tags?.join(",") ?? "none"}`);
+
+  const { cloudName } = credentials();
+  const unsigned = await fetch(`https://res.cloudinary.com/${cloudName}/image/authenticated/${publicId}.${result.format}`, {
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  report(unsigned.status === 401, "An unsigned URL is refused", `HTTP ${unsigned.status}`);
+  const signed = await fetch(signedRenditionUrl(publicId, 1080, 1350), { signal: AbortSignal.timeout(TIMEOUT_MS) });
+  report(signed.status === 200, "The signed 4:5 rendition loads", `HTTP ${signed.status}, ${signed.headers.get("content-type")}`);
+}
+
+async function main() {
+  const userId = `check_provider_${randomUUID().slice(0, 8)}`;
+  const cleanup: string[] = [];
+  try {
+    await refusedStart(userId);
+    if (await ask()) {
+      await realGeneration(userId, cleanup);
+    } else {
+      console.log("Skipped the real generation.");
+    }
+  } finally {
+    for (const publicId of cleanup) {
+      for (const type of ["authenticated", "upload"] as const) {
+        await withTimeout(sdk().uploader.destroy(publicId, { type, invalidate: true }), TIMEOUT_MS, "destroy").catch(
+          (error) => console.error(`cleanup ${publicId} (${type}): ${describe(error)}`),
+        );
+      }
+    }
+    await prisma.user.deleteMany({ where: { id: userId } });
+    console.log(`\nCleaned up ${cleanup.length} Cloudinary image(s) and the throwaway user.`);
+    await prisma.$disconnect();
+  }
+  console.log(failures === 0 ? "All checks passed." : `${failures} check(s) failed.`);
+  process.exitCode = failures === 0 ? 0 : 1;
+}
+
+main().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});

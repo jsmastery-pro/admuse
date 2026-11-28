@@ -98,7 +98,8 @@ async function run(userId: string, jobId: string, tag: string): Promise<void> {
         await fail(userId, jobId, task.reason);
         return;
       }
-      console.info(tag, `generated in ${Math.round((Date.now() - began) / 1000)} s by ${task.modelId ?? "?"}`);
+      const seconds = Math.round((Date.now() - began) / 1000);
+      console.info(tag, `generated in ${seconds} s by ${task.modelId ?? "?"}, ${task.credits ?? "?"} credit(s) reported`);
       mode = "find";
       lastFind = 0; // finalize on this same tick
     }
