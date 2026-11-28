@@ -58,6 +58,8 @@ export type UserMessage = {
 export type AssistantMessage = {
   id: string;
   role: "assistant";
+  /** The user message whose jobs these are. The studio polls its status by this id. */
+  messageId: string;
   createdAt: string;
   ads: Ad[];
 };

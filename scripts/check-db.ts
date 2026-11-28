@@ -14,7 +14,8 @@ import "dotenv/config";
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@/lib/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
-import { createChatWithPhoto, getChat, listChats } from "@/lib/data/chats";
+import { createChatWithPhoto, getChat, getMessageAds, listChats } from "@/lib/data/chats";
+import { claim, complete, fail, saveTask } from "@/lib/jobs/transitions";
 
 type Tx = Prisma.TransactionClient;
 
@@ -243,7 +244,8 @@ async function ownership() {
   const stranger = await listChats(`check_${randomUUID()}`);
   const mineIds = new Set(mine.map((c) => c.id));
 
-  report(mine.length === 5, "The seed account lists its own chats", `${mine.length} chats`);
+  // At least the 5 seeded chats: SEED_USER_ID is a real account, so it may have made more.
+  report(mine.length >= 5, "The seed account lists its own chats", `${mine.length} chats`);
   report(
     theirs.length === 1 && !theirs.some((c) => mineIds.has(c.id)),
     "user_other sees none of the seed account's chats",
@@ -290,7 +292,7 @@ async function newChats() {
 
   try {
     const key = randomUUID();
-    const input = { photo: photo(), prompt: "Perfume on white silk, soft morning light", idempotencyKey: key };
+    const input = { photo: photo(), prompt: "Perfume on white silk, soft morning light", variations: 2, idempotencyKey: key };
     const first = await createChatWithPhoto(user, input);
     report(first.ok && !first.repeat, "A new chat saves chat, photo and prompt", JSON.stringify(await rows(user)));
 
@@ -321,10 +323,151 @@ async function newChats() {
   }
 }
 
+/**
+ * Jobs (plan 07): queued with the chat, then moved only by compare-and-set. These use the
+ * real `createChatWithPhoto` and `lib/jobs/transitions` against the database, with no
+ * Cloudinary calls, as a throwaway user deleted at the end.
+ */
+async function jobs() {
+  console.log("\nJobs (plan 07):");
+  const user = `check_jobs_${randomUUID()}`;
+  const other = `check_jobs_${randomUUID()}`;
+  const id = randomUUID();
+  const input = {
+    photo: {
+      publicId: `users/${user}/uploads/${id}`,
+      cloudinaryAssetId: `check-${id}`,
+      format: "jpg" as const,
+      bytes: 1000,
+      width: 100,
+      height: 100,
+    },
+    prompt: "Sneaker on a yellow wall, hard light",
+    variations: 2,
+    idempotencyKey: randomUUID(),
+  };
+  const stored = (jobId: string) => ({
+    publicId: `generations/${jobId}`,
+    cloudinaryAssetId: `check-${randomUUID()}`,
+    format: "png",
+    bytes: 2000,
+    width: 1536,
+    height: 2048,
+  });
+
+  try {
+    const first = await createChatWithPhoto(user, input);
+    if (!first.ok) throw new Error(`createChatWithPhoto: ${JSON.stringify(first)}`);
+    const queued = await prisma.generation.findMany({ where: { userId: user }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
+    const usage = await prisma.usageMonth.findUnique({ where: { userId_month: { userId: user, month: MONTH } } });
+    report(
+      first.jobIds.length === 2 && queued.length === 2 && queued.every((j) => j.status === "queued" && j.cost === 0) && usage?.used === 0,
+      "Generate queues 2 jobs at cost 0 with the chat; usage doesn't move",
+      `${queued.length} jobs ${queued.map((j) => `${j.status}/${j.cost}`).join(", ")}, used ${usage?.used}`,
+    );
+
+    const repeat = await createChatWithPhoto(user, input);
+    const count = await prisma.generation.count({ where: { userId: user } });
+    report(
+      repeat.ok && repeat.repeat && repeat.chatId === first.chatId && repeat.jobIds.length === 2 && count === 2,
+      "A repeat key adds no jobs and hands back the still-queued ones to re-kick",
+      `${count} jobs, ${repeat.ok ? repeat.jobIds.length : 0} to re-kick`,
+    );
+
+    const [j1, j2] = first.jobIds;
+    const claims = await Promise.all([claim(user, j1), claim(user, j1), claim(user, j1)]);
+    report(claims.filter(Boolean).length === 1, "Three runners race to claim one job: exactly one wins", JSON.stringify(claims));
+    report(!(await claim(other, j2)), "Another user can't claim the job", "0 rows");
+
+    const tasks = [await saveTask(user, j1, "abc123"), await saveTask(user, j1, "def456")];
+    report(tasks[0] && !tasks[1], "The task id is saved once", JSON.stringify(tasks));
+
+    const fails = [await fail(user, j1, "refused: user_error MG_00001 (HTTP 400)"), await fail(user, j1, "again")];
+    const lateComplete = await complete(user, j1, stored(j1));
+    const j1Assets = await prisma.asset.count({ where: { generationId: j1 } });
+    report(
+      fails[0] && !fails[1] && !lateComplete && j1Assets === 0,
+      "Fail moves a job once; a complete after it changes nothing and saves no image",
+      `fail ${JSON.stringify(fails)}, complete ${lateComplete}, assets ${j1Assets}`,
+    );
+
+    // A job that cost 1 (lesson 10's price), to prove the refund happens exactly once.
+    const message = await prisma.message.findFirstOrThrow({ where: { userId: user }, select: { id: true, photoAssetId: true } });
+    const paid = await prisma.generation.create({
+      data: {
+        chatId: first.chatId,
+        userId: user,
+        messageId: message.id,
+        action: "generate",
+        sourceAssetId: message.photoAssetId!,
+        cost: 1,
+        usageMonth: MONTH,
+        idempotencyKey: `${input.idempotencyKey}:paid`,
+      },
+    });
+    await prisma.usageMonth.update({ where: { userId_month: { userId: user, month: MONTH } }, data: { used: 1 } });
+    await claim(user, paid.id);
+    await Promise.all([fail(user, paid.id, "timed out"), fail(user, paid.id, "timed out")]);
+    const refunded = await prisma.usageMonth.findUniqueOrThrow({ where: { userId_month: { userId: user, month: MONTH } } });
+    report(refunded.used === 0, "Two fails at once refund a paid job exactly once", `used 1 → ${refunded.used}`);
+
+    await claim(user, j2);
+    const done = [await complete(user, j2, stored(j2)), await complete(user, j2, stored(j2))];
+    const result = await prisma.asset.findMany({ where: { generationId: j2 } });
+    const chat = await prisma.chat.findUniqueOrThrow({ where: { id: first.chatId } });
+    report(
+      done[0] && !done[1] && result.length === 1 && result[0].kind === "result" && result[0].parentId === message.photoAssetId,
+      "Complete saves one result image, child of the photo; a second complete changes nothing",
+      `complete ${JSON.stringify(done)}, ${result.length} asset(s)`,
+    );
+    report(chat.selectedAssetId === result[0]?.id, "The first finished ad is selected", "selectedAssetId = its asset");
+
+    // A later ad finishes after something is already selected: the selection stays.
+    const late = await prisma.generation.create({
+      data: { ...queuedLike(first.chatId, user, message), idempotencyKey: `${input.idempotencyKey}:late` },
+    });
+    await claim(user, late.id);
+    await complete(user, late.id, stored(late.id));
+    const still = await prisma.chat.findUniqueOrThrow({ where: { id: first.chatId } });
+    report(still.selectedAssetId === result[0]?.id, "A slower ad doesn't take over the selection", "unchanged");
+
+    const ads = await getMessageAds(user, message.id);
+    report(
+      ads?.map((ad) => ad.status).join(",") === "failed,succeeded,failed,succeeded" && ads[1].formats !== null && ads[0].formats === null,
+      "The status read returns every ad of the message, images only for succeeded ones",
+      ads?.map((ad) => ad.status).join(", ") ?? "null",
+    );
+    report((await getMessageAds(other, message.id)) === null, "Another user's status read", "null (404)");
+    report((await getMessageAds(user, randomUUID())) === null, "A missing message id", "null (404)");
+    report((await getMessageAds(user, "not-a-uuid")) === null, "A malformed message id", "null (404), never sent to Postgres");
+
+    const waiting = await prisma.generation.create({
+      data: { ...queuedLike(first.chatId, user, message), idempotencyKey: `${input.idempotencyKey}:deleted` },
+    });
+    await prisma.user.update({ where: { id: user }, data: { deletedAt: new Date() } });
+    report(!(await claim(user, waiting.id)), "A job of an account being deleted isn't started", "0 rows");
+  } finally {
+    await prisma.user.deleteMany({ where: { id: { in: [user, other] } } });
+  }
+}
+
+function queuedLike(chatId: string, userId: string, message: { id: string; photoAssetId: string | null }) {
+  return {
+    chatId,
+    userId,
+    messageId: message.id,
+    action: "generate" as const,
+    sourceAssetId: message.photoAssetId!,
+    cost: 0,
+    usageMonth: MONTH,
+  };
+}
+
 async function main() {
   await refusals();
   await cascade();
   await newChats();
+  await jobs();
   await ownership();
   console.log(failures === 0 ? "\nAll checks passed." : `\n${failures} check(s) failed.`);
   process.exitCode = failures === 0 ? 0 : 1;

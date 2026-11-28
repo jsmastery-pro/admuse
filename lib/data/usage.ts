@@ -11,14 +11,18 @@ import { prisma } from "@/lib/prisma";
 import type { Usage } from "./types";
 
 /** PLACEHOLDER: the Free plan's numbers, until `lib/entitlements.ts` reads Clerk Billing. */
-const FREE_PLAN_PLACEHOLDER = { limit: 10, maxVariations: 2 };
+export const FREE_PLAN_PLACEHOLDER = { limit: 10, maxVariations: 2 };
+
+/** The first day of `date`'s UTC calendar month: the key of a `UsageMonth` row. */
+export function monthOf(date: Date): Date {
+  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), 1));
+}
 
 export async function getUsage(userId: string): Promise<Usage> {
   // The month comes from the clock, so this read happens per request, never in a prerender
   // (Cache Components; callers already sit inside Suspense).
   await connection();
-  const now = new Date();
-  const month = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+  const month = monthOf(new Date());
 
   const row = await prisma.usageMonth.findUnique({
     where: { userId_month: { userId, month } },
