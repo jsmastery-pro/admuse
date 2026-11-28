@@ -8,7 +8,22 @@ import { ImageTile } from "@/components/ui/image-tile";
 import { cx } from "@/lib/cx";
 import { UPLOAD_TYPES } from "@/lib/validation";
 
-export type ChosenPhoto = { file: File; previewUrl: string };
+/**
+ * The picked photo. It uploads as soon as it's picked: `uploading`, then `ready` with
+ * the public id Cloudinary stored it under, or `failed`.
+ */
+export type ChosenPhoto = {
+  file: File;
+  previewUrl: string;
+  status: "uploading" | "ready" | "failed";
+  publicId: string | null;
+};
+
+const STATUS_TEXT: Record<ChosenPhoto["status"], string> = {
+  uploading: "Uploading photo…",
+  ready: "Photo ready",
+  failed: "Upload failed. Replace to try again.",
+};
 
 type UploadDropProps = {
   photo: ChosenPhoto | null;
@@ -22,15 +37,16 @@ type UploadDropProps = {
 
 /**
  * Step one of a new chat: the product photo. Drop a file anywhere on the box or
- * press Choose photo. Nothing leaves the browser yet: it only shows a local
- * preview (the signed upload to Cloudinary comes with the uploads plan).
+ * press Choose photo. The parent uploads it to Cloudinary; this shows the local
+ * preview and one line of status text (no progress bar: status is text).
  */
 export function UploadDrop({ photo, onPick, error, inputRef, className }: UploadDropProps) {
   const [dragging, setDragging] = useState(false);
   const errorId = useId();
 
   return (
-    <CornerFrame size="sm" className={cx("p-2", className)}>
+    // A flex column, so the box fills its share of the panel but grows (never overflows) when the photo is shown.
+    <CornerFrame size="sm" className={cx("flex flex-col p-2", className)}>
       <div
         onDragOver={(event) => {
           event.preventDefault();
@@ -44,7 +60,7 @@ export function UploadDrop({ photo, onPick, error, inputRef, className }: Upload
           if (file) onPick(file);
         }}
         className={cx(
-          "flex h-full flex-col items-center justify-center gap-4 rounded-panel border border-dashed p-6 text-center transition",
+          "flex flex-1 flex-col items-center justify-center gap-4 rounded-panel border border-dashed p-6 text-center transition",
           dragging ? "border-teal bg-mint-soft" : "border-line-soft",
           error && !dragging && "border-danger",
         )}
@@ -70,9 +86,14 @@ export function UploadDrop({ photo, onPick, error, inputRef, className }: Upload
               alt={`Your product photo: ${photo.file.name}`}
               sizes="192px"
               unoptimized
-              className="size-36 md:size-44"
+              className="size-36 shrink-0 md:size-44"
             />
-            <p className="max-w-full truncate text-sm text-ink-muted">{photo.file.name}</p>
+            <div className="max-w-full">
+              <p className="truncate text-sm text-ink-muted">{photo.file.name}</p>
+              <p role="status" className={cx("text-xs", photo.status === "failed" ? "text-danger" : "text-ink-muted")}>
+                {STATUS_TEXT[photo.status]}
+              </p>
+            </div>
             <div className="flex gap-2">
               <Button size="sm" icon={RefreshCw} onClick={() => inputRef.current?.click()}>
                 Replace

@@ -62,7 +62,13 @@ export function ChatStudio({ chat, usage }: ChatStudioProps) {
 
   const selected = finished.find((ad) => ad.id === selectedId) ?? null;
   const lastAssistant = [...chat.messages].reverse().find((m) => m.role === "assistant");
-  const emptyText = lastAssistant?.role === "assistant" ? statusLine(lastAssistant.ads) : "Nothing to preview yet.";
+  // A chat saved before generating exists (plan 06) has prompts but no replies yet.
+  const emptyText =
+    lastAssistant?.role === "assistant"
+      ? statusLine(lastAssistant.ads)
+      : chat.messages.length > 0
+        ? `Saved. ${NOT_CONNECTED}`
+        : "Nothing to preview yet.";
 
   const left = Math.max(0, usage.limit - usage.used);
   const cost = mode === "edit" ? 1 : usage.maxVariations;

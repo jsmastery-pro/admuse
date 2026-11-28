@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 import { ImageIcon, Plus, Sparkles, Zap } from "lucide-react";
 import { Barcode } from "@/components/ui/barcode";
 import { Button } from "@/components/ui/button";
@@ -9,14 +9,19 @@ import { IconButton } from "@/components/ui/icon-button";
 import { thinScrollbar } from "@/components/ui/styles";
 import { Tag } from "@/components/ui/tag";
 import type { Usage } from "@/lib/data/types";
+import { createChat } from "@/app/(app)/(studio)/actions";
 import { checkPrompt, checkUpload } from "@/lib/validation";
-import { Composer, NOT_CONNECTED } from "./composer";
+import { Composer } from "./composer";
 import { StudioPanel } from "./studio-panel";
 import { UploadDrop, type ChosenPhoto } from "./upload-drop";
+import { uploadPhoto } from "./upload-photo";
 
 /**
  * The empty studio: product photo, how many variations, the prompt, Generate.
  * Built only from design-system parts; the preview panel waits, empty.
+ *
+ * The photo uploads to Cloudinary as soon as it's picked (plan 06). Generate sends only
+ * its public id; the server confirms it with Cloudinary, saves the chat and opens it.
  */
 export function NewChat({ usage }: { usage: Usage }) {
   const [photo, setPhoto] = useState<ChosenPhoto | null>(null);
@@ -25,12 +30,18 @@ export function NewChat({ usage }: { usage: Usage }) {
   const [prompt, setPrompt] = useState("");
   const [promptError, setPromptError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [saving, startSaving] = useTransition();
   const fileInput = useRef<HTMLInputElement>(null);
+  // The photo being uploaded now. A result for any other file (replaced meanwhile) is ignored.
+  const uploading = useRef<File | null>(null);
+  // One key per press of Generate, kept for retries until the photo or prompt changes (invariant 3).
+  const idempotencyKey = useRef<string | null>(null);
 
-  // Free the local preview when it's replaced or the page closes.
+  // Free the local preview when it's replaced or the page closes (not when only its upload status changes).
+  const previewUrl = photo?.previewUrl;
   useEffect(() => () => {
-    if (photo) URL.revokeObjectURL(photo.previewUrl);
-  }, [photo]);
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+  }, [previewUrl]);
 
   const left = Math.max(0, usage.limit - usage.used);
   const cost = Number(variations);
@@ -38,6 +49,8 @@ export function NewChat({ usage }: { usage: Usage }) {
 
   function pick(file: File | null) {
     setNotice(null);
+    idempotencyKey.current = null;
+    uploading.current = null;
     if (!file) {
       setPhoto(null);
       setPhotoError(null);
@@ -45,7 +58,28 @@ export function NewChat({ usage }: { usage: Usage }) {
     }
     const problem = checkUpload(file);
     setPhotoError(problem);
-    if (!problem) setPhoto({ file, previewUrl: URL.createObjectURL(file) });
+    if (problem) return;
+
+    setPhoto({ file, previewUrl: URL.createObjectURL(file), status: "uploading", publicId: null });
+    uploading.current = file;
+    uploadPhoto(file).then(
+      (publicId) => finishUpload(file, { status: "ready", publicId }),
+      (error: unknown) => {
+        console.error("[upload]", error);
+        finishUpload(file, { status: "failed", publicId: null });
+      },
+    );
+  }
+
+  function finishUpload(file: File, result: Pick<ChosenPhoto, "status" | "publicId">) {
+    if (uploading.current !== file) return; // replaced or removed meanwhile
+    uploading.current = null;
+    setPhoto((current) => (current?.file === file ? { ...current, ...result } : current));
+  }
+
+  function changePrompt(next: string) {
+    setPrompt(next);
+    idempotencyKey.current = null;
   }
 
   function submit() {
@@ -53,7 +87,24 @@ export function NewChat({ usage }: { usage: Usage }) {
     const promptProblem = checkPrompt(prompt);
     setPhotoError(photoProblem);
     setPromptError(promptProblem);
-    setNotice(photoProblem || promptProblem ? null : NOT_CONNECTED);
+    setNotice(null);
+    if (photoProblem || promptProblem || !photo) return;
+    if (photo.status === "uploading") return setNotice("Wait for the photo to finish uploading.");
+    if (photo.status === "failed" || !photo.publicId) return setNotice("The photo didn't upload. Replace it to try again.");
+
+    const publicId = photo.publicId;
+    idempotencyKey.current ??= crypto.randomUUID();
+    const key = idempotencyKey.current;
+    startSaving(async () => {
+      try {
+        // On success the action redirects to the new chat; it only returns to report a problem.
+        const result = await createChat({ publicId, prompt, idempotencyKey: key });
+        setNotice(result.error);
+      } catch (error) {
+        console.error("[generate]", error);
+        setNotice("Couldn't reach AdMuse. Try again.");
+      }
+    });
   }
 
   return (
@@ -73,7 +124,7 @@ export function NewChat({ usage }: { usage: Usage }) {
           onPick={pick}
           error={photoError}
           inputRef={fileInput}
-          className="min-h-64 xl:min-h-56 xl:flex-1"
+          className="min-h-64 xl:min-h-56 xl:shrink-0 xl:grow"
         />
 
         <div className="flex flex-wrap items-center gap-3">
@@ -97,18 +148,18 @@ export function NewChat({ usage }: { usage: Usage }) {
 
         <Composer
           prompt={prompt}
-          onPromptChange={setPrompt}
+          onPromptChange={changePrompt}
           error={promptError}
           placeholder="Describe the ad: mood, light, setting…"
           leading={
             <IconButton icon={Plus} label="Add a product photo" bordered={false} onClick={() => fileInput.current?.click()} />
           }
-          disabled={!canAfford}
+          disabled={!canAfford || saving}
           onSubmit={submit}
-          notice={notice}
+          notice={saving ? "Checking your photo and saving the chat…" : notice}
         >
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <Button type="submit" variant="action" icon={Sparkles} disabled={!canAfford}>
+            <Button type="submit" variant="action" icon={Sparkles} disabled={!canAfford || saving}>
               Generate
             </Button>
             <p className="text-xs text-ink-muted">

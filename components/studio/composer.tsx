@@ -4,7 +4,7 @@ import { SendHorizontal, type LucideIcon } from "lucide-react";
 import { IconButton } from "@/components/ui/icon-button";
 import { Input } from "@/components/ui/input";
 
-export const NOT_CONNECTED = "Sample data: generating isn't connected yet.";
+export const NOT_CONNECTED = "Generating ads isn't connected yet.";
 
 type ComposerProps = {
   prompt: string;
