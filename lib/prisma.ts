@@ -1,5 +1,6 @@
 /**
- * The one Prisma client. Only `lib/data/` (and the seed and check scripts) import it.
+ * The one Prisma client. Only `lib/data/`, `lib/jobs/` (status changes) and the seed and
+ * check scripts import it.
  *
  * Prisma 7 talks to Postgres through a driver adapter (`pg` here). In development,
  * hot reload re-runs this module, so the client lives on `globalThis`: one pool of
