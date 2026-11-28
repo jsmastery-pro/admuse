@@ -7,7 +7,7 @@ import { Button, buttonStyles } from "@/components/ui/button";
 import { thinScrollbar } from "@/components/ui/styles";
 import { ImageTile } from "@/components/ui/image-tile";
 import { Tag } from "@/components/ui/tag";
-import type { Ad, AdFormat, Chat, Usage } from "@/lib/data/types";
+import type { Ad, AdFormat, AssistantMessage, Chat, Message, Usage } from "@/lib/data/types";
 import { checkPrompt } from "@/lib/validation";
 import { AdTile } from "./ad-tile";
 import { Composer, NOT_CONNECTED } from "./composer";
@@ -15,16 +15,37 @@ import { MessageBubble } from "./message-bubble";
 import { PreviewPanel, RESIZE_OPTIONS_ID } from "./preview-panel";
 import { statusLine } from "./status-line";
 import { StudioPanel } from "./studio-panel";
+import { useAdUpdates } from "./use-ad-updates";
 
 type ChatStudioProps = { chat: Chat; usage: Usage };
 
+/** The ad the preview opens on: the chat's saved selection, else its latest finished ad. */
+function initialSelection(chat: Chat): string | null {
+  const finished = chat.messages.flatMap((m) => (m.role === "assistant" ? m.ads : [])).filter((ad) => ad.status === "succeeded");
+  return finished.find((ad) => ad.id === chat.selectedAdId)?.id ?? finished.at(-1)?.id ?? null;
+}
+
 /** Everything that happens inside one saved chat: the conversation and the preview. */
 export function ChatStudio({ chat, usage }: ChatStudioProps) {
+  const [selectedId, setSelectedId] = useState<string | null>(() => initialSelection(chat));
+
+  // Replies whose ads are still on their way get live statuses from the status route (plan 07).
+  const replies = useMemo(
+    () => chat.messages.filter((message): message is AssistantMessage => message.role === "assistant"),
+    [chat],
+  );
+  // With nothing picked yet, the first ad to finish fills the preview (the server does the same).
+  const liveReplies = useAdUpdates(replies, (adId) => setSelectedId((current) => current ?? adId));
+  const messages = useMemo<Message[]>(() => {
+    const byId = new Map(liveReplies.map((reply) => [reply.id, reply]));
+    return chat.messages.map((message) => (message.role === "assistant" ? (byId.get(message.id) ?? message) : message));
+  }, [chat, liveReplies]);
+
   // Number every ad in the chat once: "Ad 1", "Ad 2", …, and remember who its siblings are.
   const { allAds, labelFor, siblingsOf } = useMemo(() => {
     const list: Ad[] = [];
     const groups = new Map<string, Ad[]>();
-    for (const message of chat.messages) {
+    for (const message of messages) {
       if (message.role !== "assistant") continue;
       for (const ad of message.ads) {
         list.push(ad);
@@ -37,13 +58,9 @@ export function ChatStudio({ chat, usage }: ChatStudioProps) {
       labelFor: (id: string) => `Ad ${numbers.get(id) ?? "?"}`,
       siblingsOf: (id: string) => groups.get(id) ?? [],
     };
-  }, [chat]);
+  }, [messages]);
 
   const finished = allAds.filter((ad) => ad.status === "succeeded");
-  const initial =
-    finished.find((ad) => ad.id === chat.selectedAdId)?.id ?? finished[finished.length - 1]?.id ?? null;
-
-  const [selectedId, setSelectedId] = useState<string | null>(initial);
   const [format, setFormat] = useState<AdFormat>("4:5");
   const [resizeOpen, setResizeOpen] = useState(false);
   const [mode, setMode] = useState<"generate" | "edit">("generate");
@@ -61,12 +78,12 @@ export function ChatStudio({ chat, usage }: ChatStudioProps) {
   }, []);
 
   const selected = finished.find((ad) => ad.id === selectedId) ?? null;
-  const lastAssistant = [...chat.messages].reverse().find((m) => m.role === "assistant");
+  const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
   // A chat saved before generating exists (plan 06) has prompts but no replies yet.
   const emptyText =
     lastAssistant?.role === "assistant"
       ? statusLine(lastAssistant.ads)
-      : chat.messages.length > 0
+      : messages.length > 0
         ? `Saved. ${NOT_CONNECTED}`
         : "Nothing to preview yet.";
 
@@ -113,7 +130,7 @@ export function ChatStudio({ chat, usage }: ChatStudioProps) {
         </Tag>
 
         <ol ref={listRef} className={`-mx-1 space-y-6 px-1 xl:min-h-0 xl:flex-1 xl:overflow-y-auto ${thinScrollbar}`}>
-          {chat.messages.map((message) =>
+          {messages.map((message) =>
             message.role === "user" ? (
               <MessageBubble key={message.id} role="user" createdAt={message.createdAt}>
                 {message.editOfAdId && (

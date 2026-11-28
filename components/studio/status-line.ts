@@ -17,9 +17,10 @@ export function statusLine(list: Ad[]): string {
   if (running > 0) return `Generating ${ads(running + queued)} · about 30 s`;
   if (queued > 0) return `Waiting to start · ${ads(queued)}`;
 
-  const refunded = `${failed === 1 ? "the generation was" : "the generations were"} refunded.`;
-  if (failed > 0 && succeeded === 0) return `${failed === 1 ? "The ad" : `All ${failed} ads`} failed · ${refunded}`;
-  if (failed > 0) return `Here ${succeeded === 1 ? "is" : "are"} ${ads(succeeded)}. ${failed} failed · ${refunded}`;
+  // "Not charged" stays true when lesson 10 charges: a failed job is refunded in the same transaction.
+  const notCharged = `you weren't charged${failed === 1 ? "" : " for them"}.`;
+  if (failed > 0 && succeeded === 0) return `${failed === 1 ? "The ad" : `All ${failed} ads`} failed · ${notCharged}`;
+  if (failed > 0) return `Here ${succeeded === 1 ? "is" : "are"} ${ads(succeeded)}. ${failed} failed · ${notCharged}`;
   return `Here ${succeeded === 1 ? "is" : "are"} ${ads(succeeded)}.`;
 }
 
