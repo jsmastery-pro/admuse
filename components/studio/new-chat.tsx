@@ -82,6 +82,11 @@ export function NewChat({ usage }: { usage: Usage }) {
     idempotencyKey.current = null;
   }
 
+  function changeVariations(next: string) {
+    setVariations(next);
+    idempotencyKey.current = null; // a different request, so a different key
+  }
+
   function submit() {
     const photoProblem = photoError ?? checkUpload(photo?.file ?? null);
     const promptProblem = checkPrompt(prompt);
@@ -98,7 +103,7 @@ export function NewChat({ usage }: { usage: Usage }) {
     startSaving(async () => {
       try {
         // On success the action redirects to the new chat; it only returns to report a problem.
-        const result = await createChat({ publicId, prompt, idempotencyKey: key });
+        const result = await createChat({ publicId, prompt, variations: cost === 4 ? 4 : 2, idempotencyKey: key });
         setNotice(result.error);
       } catch (error) {
         console.error("[generate]", error);
@@ -133,7 +138,7 @@ export function NewChat({ usage }: { usage: Usage }) {
             name="variations"
             legend="Variations"
             value={variations}
-            onValueChange={setVariations}
+            onValueChange={changeVariations}
             options={[
               { value: "2", label: "2" },
               { value: "4", label: "4", disabled: usage.maxVariations < 4 },
