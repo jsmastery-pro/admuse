@@ -1,6 +1,6 @@
 # 07 · Generate ads
 
-Status: approved
+Status: done
 
 <!-- review → approved → done, or dropped. Only the user approves. -->
 
@@ -21,7 +21,7 @@ On `/`, a signed-in user uploads a product photo, describes the ad and presses G
 
 ## Decisions
 
-- **Model: `{ "mode": "auto", "preference": "balanced_fast" }`** *(user's choice)*. Cloudinary picks an edit model per request and never one that usually takes more than 30 s. The model it used (`data.assets[].model.id`) goes to the server log, not the database (no column for it; the ledger keeps only validated, needed facts).
+- **Model: `{ "mode": "auto", "preference": "economy_fast" }`** *(user's choice, changed at build)*. Cloudinary picks an edit model per request, cost first, and never one that usually takes more than 30 s. Planned as `balanced_fast`; it picked `gpt-image-2.5-flare-edit` at about 8 credits an image, so the user switched to `economy_fast` and kept 2K. The model it used (`data.assets[].model.id`) goes to the server log, not the database (no column for it; the ledger keeps only validated, needed facts).
 - **Plain `fetch`, not the SDK.** `cloudinary@2.11.0` has no Image Generation methods (checked `node_modules/cloudinary/lib`). Calls go to `https://api.cloudinary.com/v2/generate/<cloud>/…` with Basic auth (API key and secret from `credentials()`), each with `AbortSignal.timeout`. The SDK is still used for the rename and the Admin API read.
 - **Request** (`POST /v2/generate/<cloud>/image_to_image`):
   - `prompt`: a fixed frame around the user's words, built in `lib/actions/generate.ts`: *"Advertising photograph of the product in [1]. {user prompt}. Keep the product exactly as it appears in [1]: same shape, colours, label and text. No added logos, words or watermarks."* (headlines are added later as a free overlay, so the model must not draw text).
@@ -107,14 +107,14 @@ On `/`, a signed-in user uploads a product photo, describes the ad and presses G
 
 ## Steps
 
-- [ ] 1. `lib/cloudinary/generation.ts`: `startGeneration`, `checkTask`, `findResult` (Admin API by public id, `authenticated` then `upload`), `makePrivate` (rename + read), zod schemas for every response. (check: `npm run typecheck`)
-- [ ] 2. `scripts/setup-cloudinary.ts` + `npm run setup:cloudinary` (create or fix `admuse_results`). (check: run it twice; the second run says "already correct")
-- [ ] 3. `lib/jobs/transitions.ts` (`claim`, `saveTask`, `complete`, `fail`, each a compare-and-set) and `lib/jobs/run.ts` (`runJob`, `runJobs`); `lib/actions/generate.ts` (prompt frame, cost 0). (check: typecheck)
-- [ ] 4. `lib/data/chats.ts`: the create transaction adds `UsageMonth` and N queued Generations and returns job ids (and re-kick ids on a repeat); `getMessageAds(userId, messageId)`; `AssistantMessage.messageId`. `check:db` gains: N queued jobs with cost 0 and `used` unchanged; repeat key → same chat, still N jobs; claim twice → one wins; complete after fail → 0 rows; fail twice → refunds once; succeeded job has its result Asset; auto-select doesn't override a user's pick. (check: `npm run check:db`, no Cloudinary calls)
-- [ ] 5. `scripts/check-provider.ts` + `npm run check:provider`: refusal case first (a throwaway job whose photo has an unknown `asset_id`, run through the real `runJob` → refused, `failed`, no task, 0 credits); then, after typing `yes`, one real generation from a small uploaded check photo through the same functions; prints duration, model, `used_by_request`, the rename, unsigned URL 401 / signed 200; deletes everything it made. (check: all ✅; 1 generation spent)
-- [ ] 6. `createChat` takes `variations`, runs `after(() => runJobs(ids))`; `app/api/messages/[messageId]/ads/route.ts`. (check: `npm run check:auth` counts the route; curl the route signed out → 404)
-- [ ] 7. UI: `new-chat.tsx` sends `variations`; `use-ad-updates.ts` polls in-flight messages; `chat-studio.tsx` merges updates, selects the first finished ad when none is picked, refreshes once when done; `status-line.ts` copy. (check: one real Generate in the browser, 2 generations spent)
-- [ ] 8. Verification below; screenshots at 1440 px and 390 px of Waiting, Generating and done (and Failed from a refused start, which costs nothing).
+- [x] 1. `lib/cloudinary/generation.ts`: `startGeneration`, `checkTask`, `findResult` (Admin API by public id, `authenticated` then `upload`), `makePrivate` (rename + read), zod schemas for every response. (check: `npm run typecheck`)
+- [x] 2. `scripts/setup-cloudinary.ts` + `npm run setup:cloudinary` (create or fix `admuse_results`). (check: run it twice; the second run says "already correct")
+- [x] 3. `lib/jobs/transitions.ts` (`claim`, `saveTask`, `complete`, `fail`, each a compare-and-set) and `lib/jobs/run.ts` (`runJob`, `runJobs`); `lib/actions/generate.ts` (prompt frame, cost 0). (check: typecheck)
+- [x] 4. `lib/data/chats.ts`: the create transaction adds `UsageMonth` and N queued Generations and returns job ids (and re-kick ids on a repeat); `getMessageAds(userId, messageId)`; `AssistantMessage.messageId`. `check:db` gains: N queued jobs with cost 0 and `used` unchanged; repeat key → same chat, still N jobs; claim twice → one wins; complete after fail → 0 rows; fail twice → refunds once; succeeded job has its result Asset; auto-select doesn't override a user's pick. (check: `npm run check:db`, no Cloudinary calls)
+- [x] 5. `scripts/check-provider.ts` + `npm run check:provider`: refusal case first (a throwaway job whose photo has an unknown `asset_id`, run through the real `runJob` → refused, `failed`, no task, 0 credits); then, after typing `yes`, one real generation from a small uploaded check photo through the same functions; prints duration, model, `used_by_request`, the rename, unsigned URL 401 / signed 200; deletes everything it made. (check: all ✅; 1 generation spent)
+- [x] 6. `createChat` takes `variations`, runs `after(() => runJobs(ids))`; `app/api/messages/[messageId]/ads/route.ts`. (check: `npm run check:auth` counts the route; curl the route signed out → 404)
+- [x] 7. UI: `new-chat.tsx` sends `variations`; `use-ad-updates.ts` polls in-flight messages; `chat-studio.tsx` merges updates, selects the first finished ad when none is picked, refreshes once when done; `status-line.ts` copy. (check: one real Generate in the browser, 2 generations spent)
+- [x] 8. Verification below; screenshots at 1440 px and 390 px of Waiting, Generating and done (and Failed from a refused start, which costs nothing).
 
 ## Files
 
@@ -156,4 +156,22 @@ On `/`, a signed-in user uploads a product photo, describes the ad and presses G
 
 ## Result
 
+Shipped: Generate on `/` saves the chat with 2 queued jobs (cost 0), opens `/c/<id>`, and runs the jobs in `after()`. Each job claims itself by compare-and-set, starts one `image_to_image` (never re-sent), checks the task every 2 s, renames the result to `authenticated` at `generations/<id>` and saves it as a result Asset in the same transaction that marks it succeeded. The chat polls `GET /api/messages/<id>/ads` every 2 s, so each tile goes Waiting → Generating → ad or Failed on its own, and a reload shows the same states. The first ad to finish is selected. In the browser, 2 ads took 27 s and 30 s. Spent 3 real generations (budget 3) plus 2 refused starts.
+
+Differences from the plan, and why:
+
+- **Cost per image: about 8 Image Generation credits, not 1.** `balanced_fast` picked `gpt-image-2.5-flare-edit` at 2K; the account's counter went 13 → 29 of 50 over the browser's 2 ads (inferred: the task didn't report credits and the usage report lags a day). The user chose `economy_fast` with 2K kept; its price is unmeasured until the next real Generate.
+- **Step order:** jobs and `check:db` (no network) moved before `check:provider`, whose refusal case runs the real `runJob`.
+- **`check:provider` drives the real runner** on a throwaway user's rows, instead of calling the Cloudinary functions alone, so it proves the whole job path; the refusal case doubles as the free "Failed" check.
+- **`findResult`/`makePrivate` became one `finalizeResult`** (read private → else read public and rename → read again), used both after a completed task and to look for an unknown start.
+- **The preset's tags don't apply either**: results are tagged `image-to-image`, not `admuse-result`. The rename still makes them private.
+- **Job code imports Prisma** (`lib/jobs/transitions.ts`), not only `lib/data/`; every transition still takes `userId`.
+- **Signed out, the route is never reached:** the proxy answers `/api/…` with a 307 to sign-in, before `requireUserId()`'s 404.
+- **`check:db`'s seeded-chat count** now accepts at least 5, because `SEED_USER_ID` is a real account that made chats in plan 06.
+- **`npm test` needs Node 24** (`nvm use`); under Node 22 the test file can't import `.ts`.
+
+One prompt that would have done this in one pass: *"Lesson 7, plan and build: Generate makes 2 ads with Cloudinary image_to_image (async, auto model economy_fast, 3:4 2K, our preset, public id generations/<id>), jobs in after() moved only by compare-and-set and never re-started, results renamed to authenticated and saved as child Assets in the complete transaction, a per-message status route polled every 2 s. Cost 0 until lesson 10. Budget 3 generations; balanced_fast costs about 8 credits an image."*
+
 ## What we learned
+
+A job row with a status column is a queue, a ledger and a lock at once: every change says which status it expects, so two runners, a retry or a late answer can never do the work twice, and the database proves it in three lines of a race test. Calling a paid API safely means never asking twice: when we don't know whether a start reached Cloudinary, we look for the result at the public id we chose instead of sending it again. And price is a runtime fact, not a doc fact: "auto" picked a model that cost eight times what we assumed, which only a real, budgeted run showed.
