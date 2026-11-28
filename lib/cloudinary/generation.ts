@@ -150,8 +150,9 @@ export async function startGeneration(input: StartInput): Promise<StartResult> {
   const body = {
     prompt: input.prompt,
     reference_images: [{ source_type: "managed_asset", asset_id: input.referenceAssetId }],
-    // Plan 07 (user's choice): Cloudinary picks the model, never one that usually takes over 30 s.
-    model: { mode: "auto", preference: "balanced_fast" },
+    // Plan 07 (user's choice): Cloudinary picks the model, cost first, never one that usually
+    // takes over 30 s. balanced_fast picked gpt-image-2.5-flare-edit at about 8 credits an image.
+    model: { mode: "auto", preference: "economy_fast" },
     // 3:4 is the closest supported ratio to our default 4:5; 2K keeps 1080 px crops sharp.
     image_size: { aspect_ratio: "3:4", resolution: "2K" },
     format: "png",
