@@ -1,6 +1,6 @@
 # 06 · Uploads
 
-Status: approved
+Status: done
 
 <!-- review → approved → done, or dropped. Only the user approves. -->
 
@@ -88,15 +88,15 @@ On `/`, a signed-in user picks a product photo and it goes straight from the bro
 
 ## Steps
 
-- [ ] 1. Install `cloudinary@2.11.0` (pinned); `CLOUDINARY_URL` in `.env.example`; `lib/cloudinary/client.ts` (configured SDK, `withTimeout()`, `folderMode()`). (check: `npm run typecheck`; a one-off call prints the account's folder mode)
-- [ ] 2. `lib/cloudinary/uploads.ts`: `uploadPrefix(userId)`, `signUpload(userId)`, `confirmUpload(userId, publicId)` with zod. (check: typecheck)
-- [ ] 3. `lib/cloudinary/urls.ts` (`signedPhotoUrl`, `signedRendition`), `lib/data/images.ts` uses them for non-sample ids, `ImageTile` unoptimized for Cloudinary. (check: seeded chats still render; build)
-- [ ] 4. `scripts/check-uploads.ts` + `npm run check:uploads`, after the user turns on strict transformations and restricted fetch. (check: every case ✅ and nothing left in `checks/` or `users/user_check_*`)
-- [ ] 5. `chatTitle()` in `lib/validation.ts` with tests. (check: `npm test`)
-- [ ] 6. `createChatWithPhoto(userId, …)` in `lib/data/chats.ts` (the transaction and P2002 handling); `check:db` gains: a repeat key returns the same chat and writes nothing; a deleted user is refused. (check: `npm run check:db`)
-- [ ] 7. `app/(app)/(studio)/actions.ts`: `startUpload()`, `createChat()`. (check: `npm run check:auth` counts them)
-- [ ] 8. UI: `new-chat.tsx` and `upload-drop.tsx` upload on pick with status text, ignore a stale upload after Replace, Generate calls `createChat` (pending state, same key on retry). (check: real upload in the browser; row in Prisma Studio; asset `authenticated` in Cloudinary)
-- [ ] 9. Verification below, screenshots at 1440 px and 390 px.
+- [x] 1. Install `cloudinary@2.11.0` (pinned); `CLOUDINARY_URL` in `.env.example`; `lib/cloudinary/client.ts` (configured SDK, `withTimeout()`, `folderMode()`). (check: `npm run typecheck`; a one-off call prints the account's folder mode)
+- [x] 2. `lib/cloudinary/uploads.ts`: `uploadPrefix(userId)`, `signUpload(userId)`, `confirmUpload(userId, publicId)` with zod. (check: typecheck)
+- [x] 3. `lib/cloudinary/urls.ts` (`signedPhotoUrl`, `signedRendition`), `lib/data/images.ts` uses them for non-sample ids, `ImageTile` unoptimized for Cloudinary. (check: seeded chats still render; build)
+- [x] 4. `scripts/check-uploads.ts` + `npm run check:uploads`, after the user turns on strict transformations and restricted fetch. (check: every case ✅ and nothing left in `checks/` or `users/user_check_*`)
+- [x] 5. `chatTitle()` in `lib/validation.ts` with tests. (check: `npm test`)
+- [x] 6. `createChatWithPhoto(userId, …)` in `lib/data/chats.ts` (the transaction and P2002 handling); `check:db` gains: a repeat key returns the same chat and writes nothing; a deleted user is refused. (check: `npm run check:db`)
+- [x] 7. `app/(app)/(studio)/actions.ts`: `startUpload()`, `createChat()`. (check: `npm run check:auth` counts them)
+- [x] 8. UI: `new-chat.tsx` and `upload-drop.tsx` upload on pick with status text, ignore a stale upload after Replace, Generate calls `createChat` (pending state, same key on retry). (check: real upload in the browser; row in Prisma Studio; asset `authenticated` in Cloudinary)
+- [x] 9. Verification below, screenshots at 1440 px and 390 px.
 
 ## Files
 
@@ -142,4 +142,19 @@ On `/`, a signed-in user picks a product photo and it goes straight from the bro
 
 ## Result
 
+Shipped as planned: picking a photo uploads it from the browser to `users/<id>/uploads/<uuid>` as an `authenticated` image with server-chosen signed params; Generate confirms it with the Admin API, saves User, Chat, Asset and Message in one idempotent transaction and opens `/c/<id>`; every Cloudinary image is a signed URL built in `lib/data/images.ts`; `npm run check:uploads` passes all 18 cases against the real account and deletes what it made. 0 generations spent.
+
+Differences from the plan, and why:
+
+- **The account is in fixed folder mode**, not dynamic: `FOLDER_MODE = "fixed"`, so `asset_folder` isn't signed and the public id's path is the folder. `check:uploads` caught it on its first run.
+- **Strict transformations block even an unsigned original** ("Transformation / is not allowed"), so the strict check compares an unsigned `w_123` (401) with the same URL signed (200) instead of with the original.
+- **The transaction has explicit limits** (`maxWait` 5 s, `timeout` 10 s): two simultaneous saves on the remote database exceeded Prisma's default 2 s to start a transaction.
+- **The upload box grows with its contents** (`xl:shrink-0 xl:grow`, frame as a flex column): its `xl:min-h-56` overrode flex's content minimum, so the photo tile was squashed and then overflowed once the status line was added.
+- **The chat page says "Saved. Generating ads isn't connected yet."** in the preview when a chat has prompts but no replies; `NOT_CONNECTED` lost its "Sample data" wording.
+- Steps 5 to 7 were built before steps 1 to 4 were verified (they only needed the database), then committed in plan order once `CLOUDINARY_URL` was in.
+
+One prompt that would have done this in one pass: *"Lesson 6, plan and build: signed direct-to-Cloudinary uploads (no preset, server-signed public_id under users/<id>/uploads/, authenticated, overwrite false, jpg/png/webp), an Admin API confirm before one idempotent transaction saves the chat, signed URLs only, and check:uploads. The account is in fixed folder mode, with strict transformations and restricted fetch on; CLOUDINARY_URL is in .env."*
+
 ## What we learned
+
+The browser is never asked what it uploaded: the server decides where a file may go, Cloudinary enforces that with the signature, and before saving anything the server asks Cloudinary what's really there. Ownership is a path prefix only the server can sign for, so "is this yours?" is a string check plus one Admin API read, not a lookup table. And account settings are claims until a script proves them: the folder mode was not what we assumed.
