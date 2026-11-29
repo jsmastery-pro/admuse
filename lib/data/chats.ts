@@ -12,6 +12,7 @@ import { prisma } from "@/lib/prisma";
 import { Prisma, type MessageAction } from "@/lib/generated/prisma/client";
 import type { ConfirmedPhoto } from "@/lib/cloudinary/uploads";
 import { GENERATE_COST_PER_VARIATION } from "@/lib/actions/generate";
+import { adPrompt, directionFor } from "@/lib/actions/ad-direction";
 import { chatTitle } from "@/lib/validation";
 import type { Ad, Chat, ChatSummary, Message } from "./types";
 import { altFor, toFormats, toProductPhoto } from "./images";
@@ -218,6 +219,10 @@ export async function createChatWithPhoto(userId: string, input: NewChat): Promi
       await tx.usageMonth.createMany({ data: [{ userId, month }], skipDuplicates: true });
       const jobs = await tx.generation.createManyAndReturn({
         data: Array.from({ length: variations }, (_, i) => ({
+          // Plan 08: the exact prompt this job will send, saved before it is sent.
+          // Variation n gets direction n, so the ads look different.
+          direction: directionFor(i + 1).key,
+          prompt: adPrompt(prompt, directionFor(i + 1)),
           chatId: chat.id,
           userId,
           messageId: message.id,

@@ -15,6 +15,7 @@
 import "dotenv/config";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createInterface } from "node:readline/promises";
+import { adPrompt, directionFor } from "@/lib/actions/ad-direction";
 import { credentials, describe, sdk, withTimeout } from "@/lib/cloudinary/client";
 import { resultPublicId } from "@/lib/cloudinary/generation";
 import { signedRenditionUrl } from "@/lib/cloudinary/urls";
@@ -66,6 +67,9 @@ async function queueJob(userId: string, photo: { publicId: string; assetId: stri
       cost: 0,
       usageMonth: month,
       idempotencyKey: randomUUID(),
+      // Plan 08: the runner sends only the prompt saved on the job, as the app saves it.
+      direction: directionFor(1).key,
+      prompt: adPrompt(PROMPT, directionFor(1)),
     },
   });
 }

@@ -232,7 +232,7 @@ A succeeded job always has its result Asset. Both are written in the same transa
 
 1. `[net]` The browser uploads the photo to Cloudinary with params the server chose and signed.
 2. `[net]` The server confirms the file with the Admin API (format, bytes, `asset_id`) and validates the result with zod.
-3. `[tx]` Upsert User (refuse if `deletedAt`) → create Chat if new (title from the prompt) → create the upload Asset → create the Message with its key → create N queued Generations (`cost` 1, `usageMonth` = this UTC month, keys `<key>:<n>`) → `INSERT … ON CONFLICT DO NOTHING` the UsageMonth row → the conditional charge:
+3. `[tx]` Upsert User (refuse if `deletedAt`) → create Chat if new (title from the prompt) → create the upload Asset → create the Message with its key → create N queued Generations (`cost` 1, `usageMonth` = this UTC month, keys `<key>:<n>`, each with its `direction` and full `prompt`, plan 08) → `INSERT … ON CONFLICT DO NOTHING` the UsageMonth row → the conditional charge:
    ```sql
    UPDATE "UsageMonth" SET used = used + $n
    WHERE "userId" = $user AND month = $month AND used + $n <= $limit

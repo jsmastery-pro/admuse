@@ -130,7 +130,7 @@ export type StartInput = {
   publicId: string;
   /** The product photo's Cloudinary `asset_id` (the API checks we may read it). */
   referenceAssetId: string;
-  /** The full prompt, already framed by `lib/actions/generate.ts`. */
+  /** The full prompt saved on the job (`lib/actions/ad-direction.ts`), sent unchanged. */
   prompt: string;
 };
 

@@ -15,6 +15,7 @@ import { createChatWithPhoto } from "@/lib/data/chats";
 import { FREE_PLAN_PLACEHOLDER } from "@/lib/data/usage";
 import { runJobs } from "@/lib/jobs/run";
 import { PROMPT_MAX } from "@/lib/validation";
+import { cleanBrief } from "@/lib/actions/ad-direction";
 
 /**
  * Sign one photo upload for the caller. The server picks every parameter, including
@@ -27,7 +28,8 @@ export async function startUpload(): Promise<SignedUpload> {
 
 const CreateChatInput = z.object({
   publicId: z.string().min(1).max(255),
-  prompt: z.string().trim().min(1).max(PROMPT_MAX),
+  // Words that tidy to nothing ("...") can't brief an ad (plan 08, lib/actions/ad-direction.ts).
+  prompt: z.string().trim().min(1).max(PROMPT_MAX).refine((words) => cleanBrief(words).length > 0),
   variations: z.union([z.literal(2), z.literal(4)]),
   idempotencyKey: z.uuid(),
 });

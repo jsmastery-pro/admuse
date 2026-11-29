@@ -74,7 +74,7 @@ const ORDER = ["studio-v1", "lifestyle-v1", "bold-colour-v1", "low-key-v1"] as c
 export const MAX_VARIATIONS = ORDER.length;
 
 /** Our own cap on the whole prompt (Cloudinary documents none). Also a CHECK on `Generation.prompt`. */
-export const PROMPT_MAX = 4000;
+export const SENT_PROMPT_MAX = 4000;
 
 /** Must match the CHECK `Generation_direction_key`. */
 export const DIRECTION_KEY = /^[a-z]+(-[a-z]+)*-v[0-9]+$/;
@@ -128,6 +128,6 @@ export function adPrompt(userWords: string, direction: Direction): string {
     "Finish: photorealistic premium commercial product photography, true-to-life colour, crisp focus on the product.",
     "No added text, letters, numbers, logos, watermarks, signs or price tags anywhere; only the product's own label.",
   ].join("\n");
-  if (prompt.length > PROMPT_MAX) throw new Error(`prompt is over ${PROMPT_MAX} characters`);
+  if (prompt.length > SENT_PROMPT_MAX) throw new Error(`prompt is over ${SENT_PROMPT_MAX} characters`);
   return prompt;
 }

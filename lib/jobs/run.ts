@@ -4,6 +4,7 @@
  *
  * One job, step by step (transaction → network call → transaction, invariant 5):
  *   1. claim         queued → running (0 rows: someone else has it; stop)
+ *                    then read the prompt saved with the job (plan 08); none → fail
  *   2. start         [network] one Cloudinary request, never repeated (a repeat bills again)
  *   3. saveTask      remember the task id
  *   4. check         [network] every 2 s until 90 s after the claim
@@ -15,7 +16,6 @@
  * If this process dies mid-job, the row stays `running` for the sweeper (lesson 12).
  */
 import { prisma } from "@/lib/prisma";
-import { adPrompt } from "@/lib/actions/generate";
 import { checkTask, finalizeResult, resultPublicId, startGeneration } from "@/lib/cloudinary/generation";
 import { claim, complete, fail, saveTask } from "./transitions";
 
@@ -49,10 +49,18 @@ async function run(userId: string, jobId: string, tag: string): Promise<void> {
     where: { id: jobId, userId },
     select: {
       startedAt: true,
-      message: { select: { text: true } },
+      prompt: true,
       sourceAsset: { select: { cloudinaryAssetId: true } },
     },
   });
+  // Plan 08: send only what was saved when the job was queued. A job queued before the
+  // prompt column existed has nothing recorded, so it fails (nothing billed) rather than
+  // sending text nobody saved.
+  if (!job.prompt) {
+    console.warn(tag, "no saved prompt");
+    await fail(userId, jobId, "no saved prompt");
+    return;
+  }
   const publicId = resultPublicId(jobId);
   const deadline = (job.startedAt ?? new Date()).getTime() + DEADLINE_MS;
   const began = Date.now();
@@ -60,7 +68,7 @@ async function run(userId: string, jobId: string, tag: string): Promise<void> {
   const start = await startGeneration({
     publicId,
     referenceAssetId: job.sourceAsset.cloudinaryAssetId,
-    prompt: adPrompt(job.message?.text ?? ""),
+    prompt: job.prompt,
   });
   if (start.kind === "refused") {
     console.warn(tag, start.reason);
