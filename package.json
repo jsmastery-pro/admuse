@@ -15,7 +15,8 @@
     "check:db": "tsx scripts/check-db.ts",
     "check:uploads": "tsx scripts/check-uploads.ts",
     "setup:cloudinary": "tsx scripts/setup-cloudinary.ts",
-    "check:provider": "tsx scripts/check-provider.ts"
+    "check:provider": "tsx scripts/check-provider.ts",
+    "try:prompt": "tsx scripts/try-prompt.ts"
   },
   "dependencies": {
     "@clerk/nextjs": "7.10.10",
