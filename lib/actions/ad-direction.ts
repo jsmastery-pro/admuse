@@ -9,17 +9,20 @@
  * Only server modules import this file; the browser sends only the user's words.
  * It has no imports, so `node --test` can load it directly.
  *
- * Changing a direction: never edit one in place. Add a new entry with the next version
- * (`studio-v2`) and point `ORDER` at it. Old keys stay, because saved rows name them
- * and the headline plan reads `headlineSpace(key)` for those rows.
+ * One rule: a key always makes the same words (apart from the brief). So never edit a
+ * direction or a frame in place. Add a new frame or a new direction with the next
+ * version (`studio-v3`), point `ORDER` at it, and leave the old entries alone: saved
+ * rows name them, and the headline plan reads `headlineSpace(key)` for those rows.
  */
 
 /** Where an ad keeps calm, empty space for the headline added later. */
 export type HeadlineSpace = "top" | "left";
 
 export type Direction = {
-  /** Saved on `Generation.direction`. Lowercase words and a version: `studio-v1`. */
+  /** Saved on `Generation.direction`. Lowercase words and a version: `studio-v2`. */
   key: string;
+  /** Which frame wraps it (see `FRAMES`). */
+  frame: FrameVersion;
   scene: string;
   lighting: string;
   camera: string;
@@ -28,52 +31,109 @@ export type Direction = {
   headlineSpace: HeadlineSpace;
 };
 
+type FrameParts = { brief: string; direction: Direction; space: string };
+
+/**
+ * The lines around a direction. Never edited once used.
+ *
+ * Frame 2 exists because frame 1's real check (plan 08) showed the economy model
+ * *drawing* the words we used to forbid text: a sneaker got a tag reading "Keep" and
+ * an invented badge. So frame 2 never says "keep", "label", "printed text" or
+ * "re-letter", and states the no-text rule as a property of a clean image.
+ */
+const FRAMES = {
+  1: ({ brief, direction, space }: FrameParts) => [
+    "Advertising photograph of the product in [1].",
+    `Brief: ${brief}.`,
+    "Product: keep the product exactly as it appears in [1], with the same shape, proportions, colours, materials, label and printed text; do not redraw, restyle or re-letter it.",
+    `Scene: ${direction.scene}; where the brief names a setting, mood, season or props, follow the brief instead.`,
+    `Lighting: ${direction.lighting}.`,
+    `Camera: ${direction.camera}.`,
+    `Composition: the whole product in frame with room on every side, ${direction.placement}; ${space} is calm and empty, kept free for a headline.`,
+    "Finish: photorealistic premium commercial product photography, true-to-life colour, crisp focus on the product.",
+    "No added text, letters, numbers, logos, watermarks, signs or price tags anywhere; only the product's own label.",
+  ],
+  2: ({ brief, direction, space }: FrameParts) => [
+    "Advertising photograph of the product in [1].",
+    `Brief: ${brief}.`,
+    "Product: the product must look identical to [1]: same shape, proportions, colours, materials and markings, nothing added to it.",
+    `Scene: ${direction.scene}; where the brief names a setting, mood, season or props, follow the brief instead.`,
+    `Lighting: ${direction.lighting}.`,
+    `Camera: ${direction.camera}.`,
+    `Composition: the whole product in frame with room on every side, ${direction.placement}; ${space} is calm and empty, kept free for a headline.`,
+    "Finish: photorealistic premium commercial product photography, true-to-life colour, crisp focus on the product.",
+    "The image is clean: no writing, lettering, captions, logos, badges or watermarks are added anywhere, on the product or around it.",
+  ],
+} as const;
+
+type FrameVersion = keyof typeof FRAMES;
+
+const STUDIO = {
+  lighting: "a large soft key light from the upper left with gentle fill and a soft natural shadow under the product",
+  camera: "at product height, 85 mm lens look, the whole product sharp",
+  placement: "centred in the lower half",
+  headlineSpace: "top",
+} as const;
+
+const LIFESTYLE = {
+  scene: "a real, tasteful place where this product is naturally used, with a few relevant props",
+  lighting: "warm natural window light from the side, soft shadows",
+  camera: "a three-quarter view, 50 mm lens look, shallow depth of field with the background softly blurred",
+  placement: "in the right half",
+  headlineSpace: "left",
+} as const;
+
+const BOLD_COLOUR = {
+  scene: "a bold, saturated solid-colour backdrop and surface chosen to contrast with the product",
+  lighting: "hard direct light that casts one crisp, defined shadow",
+  camera: "slightly above, looking down at about 30 degrees",
+  placement: "in the lower half, slightly right of centre",
+  headlineSpace: "top",
+} as const;
+
+const LOW_KEY = {
+  scene: "a deep, dark backdrop and a glossy dark surface with a subtle reflection",
+  lighting: "low-key light with a rim light tracing the product's edges",
+  camera: "a slightly low angle that makes the product look substantial",
+  placement: "in the right half",
+  headlineSpace: "left",
+} as const;
+
 /** Every direction ever used, by key. Add to it; never edit or remove an entry. */
 export const DIRECTIONS: Record<string, Direction> = {
+  // v1: frame 1. Kept for rows saved during plan 08's first real check.
   "studio-v1": {
     key: "studio-v1",
+    frame: 1,
+    ...STUDIO,
     scene: "a seamless studio backdrop in a soft colour that complements the product, on a smooth matching surface",
-    lighting: "a large soft key light from the upper left with gentle fill and a soft natural shadow under the product",
-    camera: "at product height, 85 mm lens look, the whole product sharp",
-    placement: "centred in the lower half",
-    headlineSpace: "top",
   },
-  "lifestyle-v1": {
-    key: "lifestyle-v1",
-    scene: "a real, tasteful place where this product is naturally used, with a few relevant props",
-    lighting: "warm natural window light from the side, soft shadows",
-    camera: "a three-quarter view, 50 mm lens look, shallow depth of field with the background softly blurred",
-    placement: "in the right half",
-    headlineSpace: "left",
+  "lifestyle-v1": { key: "lifestyle-v1", frame: 1, ...LIFESTYLE },
+  "bold-colour-v1": { key: "bold-colour-v1", frame: 1, ...BOLD_COLOUR },
+  "low-key-v1": { key: "low-key-v1", frame: 1, ...LOW_KEY },
+
+  // v2: frame 2, and a studio scene that doesn't say "studio" (v1 drew a light on a stand).
+  "studio-v2": {
+    key: "studio-v2",
+    frame: 2,
+    ...STUDIO,
+    scene: "a seamless plain paper backdrop in a soft colour that complements the product, curving into a smooth matching surface; no lights, stands or equipment in view",
   },
-  "bold-colour-v1": {
-    key: "bold-colour-v1",
-    scene: "a bold, saturated solid-colour backdrop and surface chosen to contrast with the product",
-    lighting: "hard direct light that casts one crisp, defined shadow",
-    camera: "slightly above, looking down at about 30 degrees",
-    placement: "in the lower half, slightly right of centre",
-    headlineSpace: "top",
-  },
-  "low-key-v1": {
-    key: "low-key-v1",
-    scene: "a deep, dark backdrop and a glossy dark surface with a subtle reflection",
-    lighting: "low-key light with a rim light tracing the product's edges",
-    camera: "a slightly low angle that makes the product look substantial",
-    placement: "in the right half",
-    headlineSpace: "left",
-  },
+  "lifestyle-v2": { key: "lifestyle-v2", frame: 2, ...LIFESTYLE },
+  "bold-colour-v2": { key: "bold-colour-v2", frame: 2, ...BOLD_COLOUR },
+  "low-key-v2": { key: "low-key-v2", frame: 2, ...LOW_KEY },
 };
 
 /**
  * Which direction each variation gets: variation n → ORDER[n - 1]. The first two are the
  * most different from each other, because Free makes 2 variations.
  */
-const ORDER = ["studio-v1", "lifestyle-v1", "bold-colour-v1", "low-key-v1"] as const;
+const ORDER = ["studio-v2", "lifestyle-v2", "bold-colour-v2", "low-key-v2"] as const;
 
 /** Most variations one Generate can ask for. */
 export const MAX_VARIATIONS = ORDER.length;
 
-/** Our own cap on the whole prompt (Cloudinary documents none). Also a CHECK on `Generation.prompt`. */
+/** Our own cap on the whole prompt (Cloudinary documents none). Also the CHECK `Generation_prompt_length`. */
 export const SENT_PROMPT_MAX = 4000;
 
 /** Must match the CHECK `Generation_direction_key`. */
@@ -117,17 +177,8 @@ export function cleanBrief(userWords: string): string {
 export function adPrompt(userWords: string, direction: Direction): string {
   const brief = cleanBrief(userWords);
   if (!brief) throw new Error("the brief is empty");
-  const prompt = [
-    "Advertising photograph of the product in [1].",
-    `Brief: ${brief}.`,
-    "Product: keep the product exactly as it appears in [1], with the same shape, proportions, colours, materials, label and printed text; do not redraw, restyle or re-letter it.",
-    `Scene: ${direction.scene}; where the brief names a setting, mood, season or props, follow the brief instead.`,
-    `Lighting: ${direction.lighting}.`,
-    `Camera: ${direction.camera}.`,
-    `Composition: the whole product in frame with room on every side, ${direction.placement}; ${SPACE_WORDS[direction.headlineSpace]} is calm and empty, kept free for a headline.`,
-    "Finish: photorealistic premium commercial product photography, true-to-life colour, crisp focus on the product.",
-    "No added text, letters, numbers, logos, watermarks, signs or price tags anywhere; only the product's own label.",
-  ].join("\n");
+  const space = SPACE_WORDS[direction.headlineSpace];
+  const prompt = FRAMES[direction.frame]({ brief, direction, space }).join("\n");
   if (prompt.length > SENT_PROMPT_MAX) throw new Error(`prompt is over ${SENT_PROMPT_MAX} characters`);
   return prompt;
 }
