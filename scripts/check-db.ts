@@ -16,6 +16,8 @@ import { Prisma } from "@/lib/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { createChatWithPhoto, getChat, getMessageAds, listChats } from "@/lib/data/chats";
 import { claim, complete, fail, saveTask } from "@/lib/jobs/transitions";
+import { runJob } from "@/lib/jobs/run";
+import { adPrompt, directionFor, SENT_PROMPT_MAX } from "@/lib/actions/ad-direction";
 
 type Tx = Prisma.TransactionClient;
 
@@ -199,6 +201,22 @@ async function refusals() {
     await tx.generation.create({ data: fill(f) });
     await tx.generation.create({ data: fill(f) });
   });
+
+  await refused(`A prompt over ${SENT_PROMPT_MAX} characters (plan 08)`, "P2039", (tx, f) =>
+    tx.generation.create({ data: fill(f, { prompt: "a".repeat(SENT_PROMPT_MAX + 1) }) }),
+  );
+
+  await refused("An empty prompt (plan 08)", "P2039", (tx, f) =>
+    tx.generation.create({ data: fill(f, { prompt: "" }) }),
+  );
+
+  await refused("A malformed direction key (plan 08)", "P2039", (tx, f) =>
+    tx.generation.create({ data: fill(f, { prompt: "A prompt", direction: "Bad Key" }) }),
+  );
+
+  await refused("A direction without a prompt (plan 08)", "P2039", (tx, f) =>
+    tx.generation.create({ data: fill(f, { direction: "studio-v1" }) }),
+  );
 }
 
 /** Deleting a user removes every row they own, in one statement (then rolled back). */
@@ -463,11 +481,84 @@ function queuedLike(chatId: string, userId: string, message: { id: string; photo
   };
 }
 
+/**
+ * Prompts (plan 08): the exact prompt is saved with each job when it is queued, differs
+ * per variation, never changes on a repeat, and the runner sends nothing without one.
+ * Real `createChatWithPhoto` and `runJob`; `fetch` is replaced by a counter that refuses,
+ * so any Cloudinary call would show. A throwaway user, deleted at the end.
+ */
+async function prompts() {
+  console.log("\nSaved prompts (plan 08):");
+  const user = `check_prompts_${randomUUID()}`;
+  const words = "  summer   perfume ad. ";
+  const id = randomUUID();
+  const input = {
+    photo: { publicId: `users/${user}/uploads/${id}`, cloudinaryAssetId: `check-${id}`, format: "jpg" as const, bytes: 1000, width: 100, height: 100 },
+    prompt: words,
+    variations: 4,
+    idempotencyKey: randomUUID(),
+  };
+  const saved = async () =>
+    prisma.generation.findMany({
+      where: { userId: user },
+      orderBy: { idempotencyKey: "asc" },
+      select: { id: true, idempotencyKey: true, direction: true, prompt: true },
+    });
+
+  const realFetch = globalThis.fetch;
+  let fetches = 0;
+  globalThis.fetch = (async () => {
+    fetches++;
+    throw new Error("check:db makes no network calls");
+  }) as typeof fetch;
+  try {
+    const first = await createChatWithPhoto(user, input);
+    if (!first.ok) throw new Error(`createChatWithPhoto: ${JSON.stringify(first)}`);
+    const jobs = await saved();
+    const expected = jobs.map((_, i) => adPrompt(words, directionFor(i + 1)));
+    report(
+      jobs.length === 4 && jobs.every((job, i) => job.prompt === expected[i] && job.direction === directionFor(i + 1).key),
+      "Each job saves the exact prompt for its variation's direction",
+      jobs.map((job) => `${job.idempotencyKey.split(":")[1]}=${job.direction} (${job.prompt?.length} chars)`).join(", "),
+    );
+    report(
+      new Set(jobs.map((job) => job.prompt)).size === 4 && new Set(jobs.map((job) => job.direction)).size === 4,
+      "Four variations get four different prompts and directions",
+      "4 distinct",
+    );
+    report(
+      jobs.every((job) => job.prompt?.startsWith("Advertising photograph of the product in [1].") && job.prompt.includes("Brief: summer perfume ad.")),
+      "Every prompt starts with the frame and carries the user's words, tidied",
+      "Brief: summer perfume ad.",
+    );
+
+    await createChatWithPhoto(user, input);
+    report(JSON.stringify(await saved()) === JSON.stringify(jobs), "A repeat press changes no saved prompt", "identical rows");
+
+    // A job queued before plan 08: no prompt. The runner fails it without calling Cloudinary.
+    const message = await prisma.message.findFirstOrThrow({ where: { userId: user }, select: { id: true, photoAssetId: true } });
+    const legacy = await prisma.generation.create({
+      data: { ...queuedLike(first.chatId, user, message), idempotencyKey: `${input.idempotencyKey}:legacy` },
+    });
+    await runJob(user, legacy.id);
+    const after = await prisma.generation.findUniqueOrThrow({ where: { id: legacy.id }, select: { status: true, error: true, providerTaskId: true } });
+    report(
+      after.status === "failed" && after.error === "no saved prompt" && after.providerTaskId === null && fetches === 0,
+      "A job with no saved prompt fails without a network call",
+      `${after.status}, "${after.error}", ${fetches} fetch call(s)`,
+    );
+  } finally {
+    globalThis.fetch = realFetch;
+    await prisma.user.deleteMany({ where: { id: user } });
+  }
+}
+
 async function main() {
   await refusals();
   await cascade();
   await newChats();
   await jobs();
+  await prompts();
   await ownership();
   console.log(failures === 0 ? "\nAll checks passed." : `\n${failures} check(s) failed.`);
   process.exitCode = failures === 0 ? 0 : 1;
