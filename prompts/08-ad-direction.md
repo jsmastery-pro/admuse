@@ -1,6 +1,6 @@
 # 08 · Ad direction
 
-Status: approved
+Status: done
 
 <!-- review → approved → done, or dropped. Only the user approves. -->
 
@@ -115,13 +115,13 @@ A user types "summer perfume ad", or a full paragraph, and presses Generate. Eac
 
 ## Steps
 
-- [ ] 1. `lib/actions/ad-direction.ts` (frame, 4 directions, `directionFor`, `adPrompt`, `headlineSpace`) and `lib/actions/ad-direction.test.mjs`; `npm test` runs both test files. Remove `adPrompt` from `generate.ts`. (check: `npm test`. A 3-word brief includes every frame line; the 4 directions give 4 different prompts and keys, with spaces top, left, top, left; a 500-character brief stays under 4000; `[2]` in the brief comes out as `2`; output is deterministic; variation 0 or 5 throws.)
-- [ ] 2. Schema: `prompt String?` and `direction String?` on `Generation`; `npx prisma migrate dev --create-only --name generation_prompt`, add the three CHECKs, apply, `npx prisma generate`; update `docs/data-model.md` §3. (check: `npx prisma migrate status` clean; a second `migrate dev` plans nothing.)
-- [ ] 3. `createChatWithPhoto` writes `prompt` and `direction` per job. `run.ts` reads `job.prompt`, sends it as is, and fails `no saved prompt` when it is NULL. (check: `npm run typecheck`, `npm run lint`.)
-- [ ] 4. `check:db`: the saved prompts start with the frame, contain the user's words, and differ per job; a repeat press leaves them unchanged; the database refuses a 4001-character prompt and a `Bad Key` direction (P2039 / 23514); a runner on a NULL-prompt job fails it with `no saved prompt` and makes no network call. (check: `npm run check:db` all ✅.)
-- [ ] 5. `scripts/try-prompt.ts` + `npm run try:prompt`: asks first, uploads the stock photo for `SEED_USER_ID`, `createChatWithPhoto` (2 variations), `runJobs`, prints the chat URL, each job's status, direction, credits and saved prompt. (check: a run without `--yes` that you decline spends nothing.)
-- [ ] 6. Real check, 4 generations: `npm run try:prompt -- "summer perfume ad"` (perfume photo), then a detailed prompt naming a place, e.g. `"Sneaker on wet city pavement at night, neon reflections, rain"` (a stock sneaker photo). Screenshot both chats at 1440 px; compare the variations. (check: below.)
-- [ ] 7. `npm run build`, `npm run check:provider` (the free refusal case only, to confirm the runner still fails cleanly), close-out.
+- [x] 1. `lib/actions/ad-direction.ts` (frame, 4 directions, `directionFor`, `adPrompt`, `headlineSpace`) and `lib/actions/ad-direction.test.mjs`; `npm test` runs both test files. Remove `adPrompt` from `generate.ts`. (check: `npm test`. A 3-word brief includes every frame line; the 4 directions give 4 different prompts and keys, with spaces top, left, top, left; a 500-character brief stays under 4000; `[2]` in the brief comes out as `2`; output is deterministic; variation 0 or 5 throws.)
+- [x] 2. Schema: `prompt String?` and `direction String?` on `Generation`; `npx prisma migrate dev --create-only --name generation_prompt`, add the three CHECKs, apply, `npx prisma generate`; update `docs/data-model.md` §3. (check: `npx prisma migrate status` clean; a second `migrate dev` plans nothing.)
+- [x] 3. `createChatWithPhoto` writes `prompt` and `direction` per job. `run.ts` reads `job.prompt`, sends it as is, and fails `no saved prompt` when it is NULL. (check: `npm run typecheck`, `npm run lint`.)
+- [x] 4. `check:db`: the saved prompts start with the frame, contain the user's words, and differ per job; a repeat press leaves them unchanged; the database refuses a 4001-character prompt and a `Bad Key` direction (P2039 / 23514); a runner on a NULL-prompt job fails it with `no saved prompt` and makes no network call. (check: `npm run check:db` all ✅.)
+- [x] 5. `scripts/try-prompt.ts` + `npm run try:prompt`: asks first, uploads the stock photo for `SEED_USER_ID`, `createChatWithPhoto` (2 variations), `runJobs`, prints the chat URL, each job's status, direction, credits and saved prompt. (check: a run without `--yes` that you decline spends nothing.)
+- [x] 6. Real check, 4 generations: `npm run try:prompt -- "summer perfume ad"` (perfume photo), then a detailed prompt naming a place, e.g. `"Sneaker on wet city pavement at night, neon reflections, rain"` (a stock sneaker photo). Screenshot both chats at 1440 px; compare the variations. (check: below.)
+- [x] 7. `npm run build`, `npm run check:provider` (the free refusal case only, to confirm the runner still fails cleanly), close-out.
 
 ## Files
 
@@ -155,4 +155,30 @@ A user types "summer perfume ad", or a full paragraph, and presses Generate. Eac
 
 ## Result
 
+Shipped: every Generate saves, per job and inside the queuing transaction, the exact prompt and a versioned direction key; the runner sends only the saved prompt (a job without one fails with no network call). The frame and directions live in `lib/actions/ad-direction.ts`. Migration `20261129104133_generation_prompt` adds `Generation.prompt` and `Generation.direction` with three CHECKs. `npm run try:prompt` runs a real 2-variation Generate through the app's path.
+
+How it differed from the plan, and why:
+
+- **Frame 2 and `-v2` keys** *(user's choice, +4 generations)*. The first real check showed frame 1 made the economy model *draw* our own words: a sneaker with no text in its photo got a tag reading "Keep" (from "keep the product exactly…") and an invented badge. Frame 2 never says "keep", "label", "printed text" or "re-letter", and states the rule as "The image is clean: no writing, lettering, captions, logos, badges or watermarks are added anywhere". The re-run sneaker ads had no added text. Frame 1 and the `-v1` keys stay for the 4 rows saved with them, and a unit test pins `studio-v1` to its saved text.
+- **Frames are versioned too, not only directions.** A key now names a direction *and* the frame around it, so "one key, one wording" holds.
+- **`SENT_PROMPT_MAX`** instead of `PROMPT_MAX` (which already means the user's 500 characters in `lib/validation.ts`). `createChat` also refuses words that tidy to nothing ("...").
+- **No studio screenshots**: the UI didn't change; I reviewed each ad from its signed 4:5 rendition instead.
+
+Real check, 8 generations (all `flux-2-flash-edit`, 13 to 20 s each):
+
+| Run | Studio | Lifestyle |
+|---|---|---|
+| v1 · "summer perfume ad" | product and script kept; small "eau de toilette" line garbled; **a studio light on a stand** in the clear top third | warm window light, product right, left side calm; small print garbled |
+| v1 · sneaker, wet street at night | brief won (rain, neon); **invented badge "keINNR"**; studio light again | brief won; **added tag "Keep"** and a fake label |
+| v2 · "summer perfume ad" | **all black** (1536×2048 PNG, 93 KB, 99 % black), marked succeeded | as v1; no added text |
+| v2 · sneaker, wet street at night | no added text ✅; **light on a stand and a paper sweep set up in the street** | no added text ✅, product identical, brief won, left side fairly calm |
+
+What holds: the product's shape and colours are kept; the brief wins over the direction's scene; studio and lifestyle look clearly different; v2 stopped the invented text. What doesn't yet: the studio direction draws photo-set equipment (in 3 of 3 readable images); small print on labels gets re-lettered (a limit of this model); and the provider can return a blank image that we count as a success.
+
+Cost: about **1.5 to 2 Image Generation credits per image**, not the 1 the plan assumed (the counter went 37 → 49 of 50 over 6 to 8 images; tasks don't report `used_by_request`, and plan 07 saw the counter lag). The account has 1 credit left this cycle.
+
+One prompt that would have done this in one pass: *"Plan 08: wrap the user's words in a fixed frame in `lib/actions/ad-direction.ts` (product identical to [1], scene, lighting, camera, composition with clear headline space, a clean image). Never write the words keep, label, text or studio in it: the economy model draws them. Four versioned directions (studio, lifestyle, bold colour, low-key; space top/left/top/left), variation n gets direction n. Save the exact prompt and the key on Generation in the queuing transaction (nullable, CHECKs); the runner sends only the saved prompt. Budget 4 generations at about 2 credits each."*
+
 ## What we learned
+
+Record the request before you make it: because each job's exact prompt is written in the transaction that creates it and the runner sends only that text, every image, including the black one, can be explained from one row, and a retry can't drift from what was billed. Versioning the words (a key always means the same text) is what keeps that record meaningful after the wording changes, and it changed within the same afternoon. And a prompt is an input to a model, not a rule: telling a cheap image model what *not* to draw can make it draw exactly that, so prompt changes need a small real test, just like code.
