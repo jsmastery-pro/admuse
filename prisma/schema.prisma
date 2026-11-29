@@ -134,6 +134,10 @@ model Generation {
   usageMonth     DateTime         @db.Date
   idempotencyKey String
   providerTaskId String?          @unique
+  /// The exact text sent to the image model, saved before it is sent (plan 08). NULL: made before plan 08.
+  prompt         String?
+  /// The creative direction's key, e.g. `studio-v1` (lib/actions/ad-direction.ts). NULL: none or before plan 08.
+  direction      String?
   error          String?
   createdAt      DateTime         @default(now()) @db.Timestamptz
   startedAt      DateTime?        @db.Timestamptz

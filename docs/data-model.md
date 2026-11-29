@@ -92,6 +92,8 @@ erDiagram
     date usageMonth FK
     text idempotencyKey "unique per user"
     text providerTaskId "unique, nullable"
+    text prompt "nullable, 1-4000 (plan 08)"
+    text direction "nullable, key-v1 (plan 08)"
     text error "nullable, <= 300"
     timestamptz createdAt
     timestamptz startedAt
@@ -198,6 +200,8 @@ All ids are uuid v7 (time-ordered, so new rows sit together in the index), excep
 | `usageMonth` | date | The month the charge went to. A refund goes back to this month. |
 | `idempotencyKey` | text | `<message key>:<n>` for message jobs; the browser's key for fill and upscale. `UNIQUE (userId, idempotencyKey)`. |
 | `providerTaskId` | text, unique, nullable | Cloudinary's async task id. |
+| `prompt` | text, nullable | The exact text sent to the image model, written in the transaction that queues the job and sent unchanged (plan 08). CHECK `char_length(prompt) BETWEEN 1 AND 4000`. NULL only for jobs made before plan 08. Never updated. |
+| `direction` | text, nullable | The creative direction's key, e.g. `studio-v1` (`lib/actions/ad-direction.ts`); the headline plan reads its clear space (top or left) from it. CHECK `direction ~ '^[a-z]+(-[a-z]+)*-v[0-9]+$'`; CHECK `direction IS NULL OR prompt IS NOT NULL`. Keys are versioned and never reused. |
 | `error` | text, nullable | Short reason. CHECK `(status = 'failed') = (error IS NOT NULL)`; `char_length(error) <= 300`. Details go to the server log, not here. |
 | `createdAt`, `startedAt`, `finishedAt` | timestamptz | CHECK `(status IN ('succeeded','failed')) = (finishedAt IS NOT NULL)`; CHECK `status <> 'queued' OR startedAt IS NULL`. |
 
