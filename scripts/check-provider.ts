@@ -10,6 +10,9 @@
  *      uploaded as a private check image, then `runJob` starts, checks, renames and
  *      completes it. Expect: succeeded, a private result at `generations/<id>`, an unsigned
  *      URL refused (401) and a signed one served (200). Spends 1 generation.
+ *   2'. With `--edit` instead (plan 09): one real Edit. A product photo is uploaded and
+ *      recorded as a finished ad, then the real `queueEdit` and `runJob` edit it.
+ *      Expect: succeeded, a task id, a private result whose parent is that ad. Spends 1 generation.
  *
  * The runner logs the model Cloudinary picked and the credits it reported.
  * Everything made in Cloudinary and in Postgres is deleted at the end.
@@ -135,10 +138,10 @@ async function refusedEffects(userId: string) {
   }
 }
 
-async function ask(): Promise<boolean> {
+async function ask(what = "\n2 · Spend 1 real Image Generation run?"): Promise<boolean> {
   if (process.argv.includes("--yes")) return true;
   const rl = createInterface({ input: process.stdin, output: process.stdout });
-  const answer = await rl.question("\n2 · Spend 1 real Image Generation run? Type yes to continue: ");
+  const answer = await rl.question(`${what} Type yes to continue: `);
   rl.close();
   return answer.trim().toLowerCase() === "yes";
 }
@@ -196,13 +199,69 @@ async function realGeneration(userId: string, cleanup: string[]) {
   report(signed.status === 200, "The signed 4:5 rendition loads", `HTTP ${signed.status}, ${signed.headers.get("content-type")}`);
 }
 
+/** Plan 09: one real Edit of a finished ad, through the app's own queue and runner. */
+async function realEdit(userId: string, cleanup: string[]) {
+  console.log("\n2 · One real Edit");
+  const adId = `checks/provider/${randomUUID()}`;
+  const uploaded = (await withTimeout(
+    sdk().uploader.upload(PRODUCT_URL, { public_id: adId, type: "authenticated", overwrite: false, resource_type: "image" }),
+    TIMEOUT_MS,
+    "upload check ad",
+  )) as unknown as { asset_id: string; width: number; height: number; bytes: number };
+  cleanup.push(adId);
+
+  // Record the uploaded photo as a finished ad: a generate job completed with that file.
+  const source = await queueJob(userId, { publicId: `checks/provider/${randomUUID()}`, assetId: randomBytes(16).toString("hex"), width: 10, height: 10, bytes: 100 });
+  await claim(userId, source.id);
+  await complete(userId, source.id, {
+    publicId: adId,
+    cloudinaryAssetId: uploaded.asset_id,
+    format: "jpg",
+    bytes: uploaded.bytes,
+    width: uploaded.width,
+    height: uploaded.height,
+  });
+  const sourceAsset = await prisma.asset.findUniqueOrThrow({ where: { generationId: source.id } });
+
+  const queued = await queueEdit(userId, {
+    chatId: source.chatId,
+    adId: source.id,
+    action: "edit",
+    text: "make the bottle frosted matte glass",
+    idempotencyKey: randomUUID(),
+  });
+  if (!queued.ok) return report(false, "Queue the edit", queued.reason);
+  const jobId = queued.jobIds[0];
+  cleanup.push(resultPublicId(jobId));
+
+  const began = Date.now();
+  await runJob(userId, jobId);
+  const after = await prisma.generation.findUniqueOrThrow({ where: { id: jobId }, include: { result: true } });
+  report(
+    after.status === "succeeded" && after.providerTaskId !== null && after.result !== null,
+    "The edit ran start → check → rename → complete",
+    `${after.status} in ${Math.round((Date.now() - began) / 1000)} s${after.error ? `, "${after.error}"` : ""}`,
+  );
+  if (!after.result) return;
+  report(
+    after.result.parentId === sourceAsset.id && after.result.publicId === resultPublicId(jobId),
+    "The edit is a new Asset, child of the ad it edited, at generations/<id>",
+    `${after.result.width}×${after.result.height} ${after.result.format}`,
+  );
+  const signed = await fetch(signedRenditionUrl(after.result.publicId, 1080, 1350), { signal: AbortSignal.timeout(TIMEOUT_MS) });
+  report(signed.status === 200, "The signed 4:5 rendition of the edit loads", `HTTP ${signed.status}`);
+}
+
 async function main() {
   const userId = `check_provider_${randomUUID().slice(0, 8)}`;
   const cleanup: string[] = [];
   try {
     await refusedStart(userId);
     await refusedEffects(userId);
-    if (await ask()) {
+    if (process.argv.includes("--edit")) {
+      if (await ask("\n2 · Spend 1 real Image Generation run on an Edit?")) await realEdit(userId, cleanup);
+      else console.log("Skipped the real edit.");
+    } else if (await ask()) {
       await realGeneration(userId, cleanup);
     } else {
       console.log("Skipped the real generation.");

@@ -290,7 +290,7 @@ They press the yellow action button. The request appears in the conversation, ta
 
 **Spent:** 2 Backgrounds and 2 Removes (budget 2 and 2), about 0.56 transformation credits. 0 Edits: both Edit starts were refused with `429 rate_limit_error MG_00602` because the account's Image Generation quota was used up (51 of 50 this month). A refused start begins nothing, so neither was billed, and the jobs failed with "you weren't charged", as designed.
 
-**Still open:** one real Edit once the Image Generation quota resets or is raised. That is the only part of this plan not yet seen succeeding on Cloudinary. Its code path is plan 07's unchanged runner, with a different saved prompt.
+**Still open:** one real Edit once the Image Generation quota resets or is raised: `npm run check:provider -- --edit` (asks first, spends 1 generation, cleans up). That is the only part of this plan not yet seen succeeding on Cloudinary. Its code path is plan 07's unchanged runner, with a different saved prompt.
 
 **Differences from the plan, and why:**
 - **Signing.** Cloudinary checks a signed URL against the *decoded* transformation. The SDK's `{ effect }` turns spaces into `_`, and it signs a pre-encoded `%20` next to a `;` wrongly (401). `effectUrl` uses `raw_transformation` with plain words instead, and the saved effect strings are readable text.
