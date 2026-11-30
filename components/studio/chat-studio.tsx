@@ -7,7 +7,7 @@ import { Button, buttonStyles } from "@/components/ui/button";
 import { thinScrollbar } from "@/components/ui/styles";
 import { ImageTile } from "@/components/ui/image-tile";
 import { Tag } from "@/components/ui/tag";
-import { editAd, selectAd, setHeadline } from "@/app/(app)/(studio)/actions";
+import { editAd, extendAd, selectAd, setHeadline } from "@/app/(app)/(studio)/actions";
 import type { Ad, AdFormat, AssistantMessage, Chat, Message, Usage } from "@/lib/data/types";
 import { nameAds } from "@/lib/data/labels";
 import { checkHeadline, checkPrompt, cleanHeadline, PROMPT_MAX } from "@/lib/validation";
@@ -96,6 +96,10 @@ export function ChatStudio({ chat, usage }: ChatStudioProps) {
   // One key per press of the action button, kept until the server answers, so a retry after a
   // lost answer is the same press (invariant 3) and a new press gets a new key.
   const pressKey = useRef<string | null>(null);
+  // Extend to 16:9 has its own press key and state: it runs from the preview, not the composer.
+  const fillKey = useRef<string | null>(null);
+  const [extending, startExtending] = useTransition();
+  const [extendError, setExtendError] = useState<string | null>(null);
 
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLOListElement>(null);
@@ -153,6 +157,24 @@ export function ChatStudio({ chat, usage }: ChatStudioProps) {
   function toggleResize(fromConversation = false) {
     setResizeOpen((open) => !open);
     if (fromConversation) showPreview();
+  }
+
+  /** Queue the selected version's one 16:9 fill (plan 10). A repeat press gets the same job. */
+  function extend() {
+    if (!selected) return;
+    fillKey.current ??= crypto.randomUUID();
+    const input = { chatId: chat.id, adId: selected.id, idempotencyKey: fillKey.current };
+    setExtendError(null);
+    startExtending(async () => {
+      try {
+        const result = await extendAd(input);
+        fillKey.current = null; // answered: saved or refused, the next press is new
+        if ("error" in result) setExtendError(result.error);
+      } catch {
+        // The answer was lost; the key stays, so pressing again can't queue a second fill.
+        setExtendError("We couldn't reach AdMuse. Try again.");
+      }
+    });
   }
 
   function submitHeadline(ad: Ad) {
@@ -374,6 +396,9 @@ export function ChatStudio({ chat, usage }: ChatStudioProps) {
         onEdit={() => toggleMode("edit")}
         onHeadline={() => toggleMode("headline")}
         headlineActive={writingHeadline}
+        onExtend={extend}
+        extending={extending}
+        extendError={extendError}
         emptyText={emptyText}
       />
     </div>

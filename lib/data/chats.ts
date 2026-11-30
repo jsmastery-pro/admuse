@@ -55,7 +55,7 @@ export async function getChat(userId: string, chatId: string): Promise<Chat | nu
       title: true,
       selectedAsset: { select: { generationId: true } },
       messages: {
-        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        orderBy: MESSAGE_ORDER,
         select: {
           id: true,
           action: true,
@@ -102,8 +102,11 @@ export async function getChat(userId: string, chatId: string): Promise<Chat | nu
   };
 }
 
+/** A chat's messages, oldest first. Ad names depend on it (`labels.ts`), so every reader shares it. */
+export const MESSAGE_ORDER = [{ createdAt: "asc" }, { id: "asc" }] satisfies Prisma.MessageOrderByWithRelationInput[];
+
 /** A message's jobs, in the order they were made ("Ad 1", "Ad 2", …). */
-const JOB_ORDER = [{ createdAt: "asc" }, { id: "asc" }] satisfies Prisma.GenerationOrderByWithRelationInput[];
+export const JOB_ORDER = [{ createdAt: "asc" }, { id: "asc" }] satisfies Prisma.GenerationOrderByWithRelationInput[];
 const JOB_FIELDS = {
   id: true,
   status: true,

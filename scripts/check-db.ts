@@ -20,6 +20,7 @@ import { runJob } from "@/lib/jobs/run";
 import { adPrompt, directionFor, editPrompt, fillRequest, seedFor, SENT_PROMPT_MAX } from "@/lib/actions/ad-direction";
 import { queueEdit, saveHeadline, selectAd } from "@/lib/data/edits";
 import { queueFill } from "@/lib/data/renditions";
+import { getDownload } from "@/lib/data/downloads";
 
 type Tx = Prisma.TransactionClient;
 
@@ -849,6 +850,30 @@ async function fills() {
         v2Fills.map((f) => f.status).join(",") === "failed,queued",
       "Another user can't extend it; a failed fill can be tried again",
       v2Fills.map((f) => f.status).join(" → "),
+    );
+
+    // Downloads: named like the studio names the ad; nothing for what isn't there or isn't yours.
+    const v2Edit = await queueEdit(user, { chatId: chat.chatId, adId: ad1, action: "edit", text: "warmer light", idempotencyKey: randomUUID() });
+    if (v2Edit.ok) {
+      await claim(user, v2Edit.jobIds[0]);
+      await complete(user, v2Edit.jobIds[0], stored(v2Edit.jobIds[0]));
+    }
+    const named = await getDownload(user, ad1, "4:5");
+    const namedEdit = v2Edit.ok ? await getDownload(user, v2Edit.jobIds[0], "1:1") : null;
+    const wideReady = await getDownload(user, ad1, "16:9");
+    const wideMissing = await getDownload(user, ad2, "16:9");
+    const noDownloads = [
+      await getDownload(other, ad1, "4:5"),
+      await getDownload(user, job.id, "4:5"),
+      await getDownload(user, "not-a-uuid", "4:5"),
+      await getDownload(user, randomUUID(), "4:5"),
+    ];
+    report(
+      (named?.includes("/fl_attachment:cold-brew-on-marble-ad-1-v1-4x5,q_auto/") ?? false) &&
+        (namedEdit?.includes("fl_attachment:cold-brew-on-marble-ad-1-v2-1x1,") ?? false) &&
+        (wideReady?.includes(`/generations/${job.id}.jpg`) ?? false) && wideMissing === null && noDownloads.every((url) => url === null),
+      "Downloads are named like the studio (ad-1-v1, ad-1-v2), 16:9 only after its fill; another user's, a fill's and a bad id get none",
+      named?.match(/fl_attachment:([a-z0-9-]+)/)?.[1] ?? "no name",
     );
 
     const cleared = await saveHeadline(user, chat.chatId, ad1, null);

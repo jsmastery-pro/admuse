@@ -54,26 +54,25 @@ async function fetchAds(messageId: string): Promise<Answer> {
  * When the last ad lands, refresh the page's server data once (the selection, and the
  * usage pill once lesson 10 charges). `onSucceeded` hears about each newly finished ad
  * (with its `parentId`, so the studio can switch from a version to its new edit).
+ *
+ * Plan 10: a 16:9 fill in flight keeps its reply polled too. A polled answer belongs to the
+ * server render it was asked against: a newer render (after saving a headline or pressing
+ * Extend) is at least as new as any earlier answer, so those answers are dropped.
  */
 export function useAdUpdates(
   replies: AssistantMessage[],
   onSucceeded: (ad: Ad) => void,
 ): AssistantMessage[] {
   const router = useRouter();
-  const [updates, setUpdates] = useState<Record<string, Ad[]>>({});
+  const [updates, setUpdates] = useState<{ base: AssistantMessage[]; ads: Record<string, Ad[]> }>({ base: replies, ads: {} });
   const [gone, setGone] = useState<ReadonlySet<string>>(() => new Set());
   const [tick, setTick] = useState(0);
 
-  // A polled answer is newer than the page only while the page still shows work in flight.
-  // Once the server's own render says it's done, the server wins: it is at least as new, and
-  // it carries changes the poll never saw (a headline saved since, plan 10).
-  const live = useMemo(
-    () =>
-      replies.map((reply) =>
-        updates[reply.messageId] && busy(reply.ads) ? { ...reply, ads: updates[reply.messageId] } : reply,
-      ),
-    [replies, updates],
-  );
+  const live = useMemo(() => {
+    // Answers asked against an older render are stale: this render wins.
+    const ads = updates.base === replies ? updates.ads : {};
+    return replies.map((reply) => (ads[reply.messageId] ? { ...reply, ads: ads[reply.messageId] } : reply));
+  }, [replies, updates]);
 
   // The replies to ask about (an ad or a 16:9 fill still on its way), as a stable string so
   // the effect only restarts when it changes.
@@ -83,9 +82,11 @@ export function useAdUpdates(
     .join(",");
 
   const liveRef = useRef(live);
+  const repliesRef = useRef(replies);
   const onSucceededRef = useRef(onSucceeded);
   useEffect(() => {
     liveRef.current = live;
+    repliesRef.current = replies;
     onSucceededRef.current = onSucceeded;
   });
 
@@ -93,8 +94,11 @@ export function useAdUpdates(
     if (!pending) return;
     let cancelled = false;
     const timer = setTimeout(async () => {
+      const base = repliesRef.current;
       const answers = await Promise.all(pending.split(",").map(fetchAds));
       if (cancelled) return;
+      // The page re-rendered while we asked: these answers may be older than it. Ask again.
+      if (repliesRef.current !== base) return setTick((n) => n + 1);
 
       const before = new Map(liveRef.current.flatMap((reply) => reply.ads.map((ad) => [ad.id, ad.status] as const)));
       const next: Record<string, Ad[]> = {};
@@ -104,7 +108,9 @@ export function useAdUpdates(
         if (answer.ads === "gone") lost.push(answer.messageId);
         else next[answer.messageId] = answer.ads;
       }
-      if (Object.keys(next).length > 0) setUpdates((current) => ({ ...current, ...next }));
+      if (Object.keys(next).length > 0) {
+        setUpdates((current) => ({ base, ads: { ...(current.base === base ? current.ads : {}), ...next } }));
+      }
       if (lost.length > 0) setGone((current) => new Set([...current, ...lost]));
       for (const ad of Object.values(next).flat()) {
         if (ad.status === "succeeded" && before.get(ad.id) !== "succeeded") onSucceededRef.current(ad);

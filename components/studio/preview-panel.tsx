@@ -1,7 +1,8 @@
-import { Crop, Download, Pencil, Type } from "lucide-react";
+import { Crop, Download, Pencil, RotateCcw, Sparkles, Type } from "lucide-react";
 import { Barcode } from "@/components/ui/barcode";
 import { Button, buttonStyles } from "@/components/ui/button";
 import { ChoicePills } from "@/components/ui/choice-pills";
+import { Glow } from "@/components/ui/glow";
 import { ImageTile } from "@/components/ui/image-tile";
 import { cx } from "@/lib/cx";
 import { thinScrollbar } from "@/components/ui/styles";
@@ -28,6 +29,12 @@ type PreviewPanelProps = {
   /** Write this version's headline in the composer (plan 10). */
   onHeadline: () => void;
   headlineActive: boolean;
+  /** Start this version's 16:9 fill (plan 10). */
+  onExtend: () => void;
+  /** The Extend press is on its way to the server. */
+  extending: boolean;
+  /** Why the last Extend press was refused, if it was. */
+  extendError: string | null;
   /** What to say when there's nothing to show yet, e.g. "Generating 2 ads · about 30 s". */
   emptyText: string;
 };
@@ -50,10 +57,14 @@ export function PreviewPanel({
   onEdit,
   onHeadline,
   headlineActive,
+  onExtend,
+  extending,
+  extendError,
   emptyText,
 }: PreviewPanelProps) {
   const rendition = ad?.formats?.[format] ?? null;
-  const ratio = rendition ? { w: rendition.width, h: rendition.height } : { w: 4, h: 5 };
+  // A finished ad keeps the chosen format's shape even while its 16:9 doesn't exist yet.
+  const ratio = rendition ? { w: rendition.width, h: rendition.height } : ad ? FRAMES[format] : FRAMES["4:5"];
 
   return (
     <StudioPanel label="Preview" id="preview" innerClassName="flex flex-col gap-5">
@@ -72,11 +83,13 @@ export function PreviewPanel({
             {ad && rendition ? (
               <ImageTile
                 src={rendition.url}
-                alt={`${labelFor(ad.id)}: ${ad.alt}`}
+                alt={`${labelFor(ad.id)}${ad.headline ? `, headline "${ad.headline}"` : ""}: ${ad.alt}`}
                 sizes="(min-width: 1280px) 480px, (min-width: 768px) 50vw, 100vw"
                 priority
                 className="size-full"
               />
+            ) : ad && format === "16:9" ? (
+              <FillState status={ad.fill} onExtend={onExtend} extending={extending} error={extendError} />
             ) : (
               <div className="flex size-full items-center justify-center rounded-tile bg-sand p-6 text-center">
                 <p className="font-display text-sm text-ink-muted">{emptyText}</p>
@@ -183,6 +196,58 @@ export function PreviewPanel({
         )}
       </div>
     </StudioPanel>
+  );
+}
+
+/** The frame's shape per format, before its image exists. */
+const FRAMES: Record<AdFormat, { w: number; h: number }> = { "1:1": { w: 1, h: 1 }, "4:5": { w: 4, h: 5 }, "16:9": { w: 16, h: 9 } };
+
+/**
+ * 16:9 before it exists (plan 10): it is a generative fill, made once per version and only
+ * when asked, so picking 16:9 never spends anything. Status is text, actions are pills.
+ */
+function FillState({
+  status,
+  onExtend,
+  extending,
+  error,
+}: {
+  status: Ad["fill"];
+  onExtend: () => void;
+  extending: boolean;
+  error: string | null;
+}) {
+  const working = status === "queued" || status === "running";
+  const text = working
+    ? status === "running"
+      ? "Extending to 16:9 · about 20 s"
+      : "Waiting to start"
+    : status === "failed"
+      ? "The 16:9 fill failed · you weren't charged."
+      : "16:9 extends the picture with AI · uses 1 generation.";
+  return (
+    <div
+      className={cx(
+        "relative isolate flex size-full flex-col items-center justify-center gap-3 overflow-hidden rounded-tile p-6 text-center",
+        working ? "bg-mint-soft" : "bg-sand",
+      )}
+    >
+      {working && (
+        <>
+          <Glow tone="teal" className="-z-10 left-1/4 -top-6 rotate-35 motion-safe:animate-pulse" />
+          <Glow tone="mint" className="-z-10 right-1/4 -bottom-6 rotate-35 motion-safe:animate-pulse" />
+        </>
+      )}
+      <p role="status" className="font-display text-sm text-ink-muted">
+        {text}
+      </p>
+      {!working && (
+        <Button size="sm" variant="action" icon={status === "failed" ? RotateCcw : Sparkles} onClick={onExtend} disabled={extending}>
+          {extending ? "Sending…" : status === "failed" ? "Try again" : "Extend to 16:9"}
+        </Button>
+      )}
+      {error && <p className="text-sm text-danger">{error}</p>}
+    </div>
   );
 }
 
