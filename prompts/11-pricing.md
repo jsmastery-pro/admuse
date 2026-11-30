@@ -1,6 +1,6 @@
 # 11 · Pricing page
 
-Status: approved
+Status: done
 
 <!-- review → approved → done, or dropped. Only the user approves. -->
 
@@ -96,17 +96,17 @@ Header as today (see Decisions), then `main` with `mt-12` and `lg:mx-8`, like `A
 
 ## Steps
 
-- [ ] 1. `lib/plans.ts` with `PLANS`, `PlanKey`, `Plan` and `planLines()`; `lib/plans.test.mjs` (Pro's numbers are at least Free's, both `maxVariations` are within 1–4 as `createChat` allows, and the lines read "10 generations / month" and so on), added to `npm test`. Pick the placeholder photo in `components/pricing/photo.ts`. (check: `npm test`; `curl -sI` on the photo URL → 200; look at it)
-- [ ] 2. `lib/data/usage.ts` reads `PLANS.free` and drops `FREE_PLAN_PLACEHOLDER`. (check: `npm run typecheck`; `grep -r FREE_PLAN_PLACEHOLDER` finds nothing; the studio pill still says 10)
-- [ ] 3. `SiteHeader` `accountMenu` prop. (check: studio unchanged at 1440; the menu is visible on a page that passes `"always"`)
-- [ ] 4. `components/pricing/` (`plan-card.tsx`, `plan-action.tsx`, `pricing-header.tsx`) and `app/pricing/page.tsx` with metadata "Pricing · AdMuse". (check: `npm run build`; `curl -s /pricing` signed out → 200 with "$19" and "200")
-- [ ] 5. Screenshots at 1440 and 390, signed out and signed in (sign-in ticket); compare with the design, fix, repeat. (check: the list of differences below is all that's left)
-- [ ] 6. Close-out: Result, What we learned, index, proposed AGENTS.md lines.
+- [x] 1. `lib/plans.ts` with `PLANS`, `PlanKey`, `Plan` and `planLines()`; `lib/plans.test.mjs` (Pro's numbers are at least Free's, both `maxVariations` are within 1–4 as `createChat` allows, and the lines read "10 generations / month" and so on), added to `npm test`. Pick the placeholder photo in `components/pricing/photo.ts`. (check: `npm test`; `curl -sI` on the photo URL → 200; look at it)
+- [x] 2. `lib/data/usage.ts` reads `PLANS.free` and drops `FREE_PLAN_PLACEHOLDER`. (check: `npm run typecheck`; `grep -r FREE_PLAN_PLACEHOLDER` finds nothing; the studio pill still says 10)
+- [x] 3. `SiteHeader` `accountMenu` prop. (check: studio unchanged at 1440; the menu is visible on a page that passes `"always"`)
+- [x] 4. `components/pricing/` (`plan-card.tsx`, `plan-action.tsx`, `pricing-header.tsx`) and `app/pricing/page.tsx` with metadata "Pricing · AdMuse". (check: `npm run build`; `curl -s /pricing` signed out → 200 with "$19" and "200")
+- [x] 5. Screenshots at 1440 and 390, signed out and signed in (sign-in ticket); compare with the design, fix, repeat. (check: the list of differences below is all that's left)
+- [x] 6. Close-out: Result, What we learned, index, proposed AGENTS.md lines.
 
 ## Files
 
-- Create: `lib/plans.ts`, `lib/plans.test.mjs`, `components/pricing/plan-card.tsx`, `components/pricing/plan-action.tsx`, `components/pricing/pricing-header.tsx`, `components/pricing/photo.ts`, `app/pricing/page.tsx`.
-- Change: `lib/data/usage.ts` (read `PLANS.free`), `app/(app)/_components/site-header.tsx` (`accountMenu` prop), `package.json` (`test` script), `prompts/README.md`.
+- Create: `lib/plans.ts`, `lib/plans.test.mjs`, `components/pricing/plan-card.tsx`, `components/pricing/plan-action.tsx`, `components/pricing/pricing-header.tsx`, `components/pricing/photo.ts`, `components/pricing/viewer.ts`, `app/pricing/page.tsx`.
+- Change: `lib/data/usage.ts` (read `PLANS.free`), `app/(app)/(studio)/actions.ts` (Generate's cap reads `PLANS.free`), `app/(app)/_components/site-header.tsx` (`accountMenu` prop), `package.json` (`test` script), `prompts/README.md`.
 
 ## Acceptance criteria
 
@@ -132,4 +132,28 @@ Header as today (see Decisions), then `main` with `mt-12` and `lg:mx-8`, like `A
 
 ## Result
 
+Shipped as planned. `/pricing` is public and a partial prerender: the intro, photo and both cards are static HTML built from `lib/plans.ts`, and only the header and the two buttons stream in after the session read. `lib/plans.ts` is the one plan catalogue. The pricing bullets, the usage pill and Generate's variation cap all read it, and `FREE_PLAN_PLACEHOLDER` is gone.
+
+Evidence (production build on port 3100, headless Chrome):
+- ✅ `lint`, `typecheck`, `npm test` (41 pass, 5 new in `lib/plans.test.mjs`), `build` (`check:auth ok: 6 server action(s) and 2 route handler(s)`).
+- ✅ Signed out: `/pricing` → 200 with no `location`, "$19", "200", "10", Get Started → `/sign-up`, Upgrade → `/sign-up?redirect_url=%2Fpricing`; `/` → 307 to sign-in.
+- ✅ Signed in (seed account, sign-in ticket): links Chat Studio/Pricing/Profile, the pill "3 generations left", the account menu at 1440 and 390, "Current plan" + "You're on Free.", Upgrade to Pro `[disabled]` + "Pro checkout opens soon."
+- ✅ 1440 and 390, both sessions: `scrollWidth` equals the width.
+- ✅ **The principle:** with only `PLANS.free.generationsPerMonth` set to 12, `/pricing` read "12 generations / month" and the pill on `/pricing` and `/` read "5 generations left this month, of 12". Reverted.
+- Not checked separately: keyboard focus on the buttons. They use the shared `buttonStyles` focus ring.
+
+How it differed from the plan, and why:
+- `app/(app)/(studio)/actions.ts` also used the placeholder for Generate's cap. It now reads `PLANS.free`. The plan's Decisions named this file's job but its Files list missed the file.
+- `components/pricing/viewer.ts` was added: `auth()` in a `try` with `unstable_rethrow`, so a Clerk failure shows the signed-out view (as the plan's Failure modes say) without swallowing Next's own signals. It replaces the plan's `InlineError`, which would have shown an error line instead of a header.
+- Headline: at 80 px "YOUR PLAN" is about 465 px wide, too wide for a third of the frame, and wrapped to three lines. It is 64 px (`text-display`) from 1024 px up, 80 px from 768 to 1023, 48 px on phones, and always two lines.
+- The corner brackets stay `lg` on phones. `CornerFrame` has one size per element, and 32 px arms looked fine at 390.
+- Signed in, Free gets "You're on Free." under its pill, so both cards' buttons line up with Pro's status line.
+- Photo: Unsplash `photo-1615108395437-df128ad79e80`, a clear glass bottle with a mint ribbon among cream flowers, unbranded. The repo's seeded perfume shows a brand label and was rejected.
+
+Remaining differences from the design, kept on purpose: our header (mint active pill, "N generations left", Profile link), 200 not 1,000, the invented bullets dropped, a rectangular placeholder photo where the design has a cut-out bottle breaking its brackets, and a softer Pro glow.
+
+One-pass prompt: "Build public /pricing from the attached design. Put both plans' numbers, price and blurb in lib/plans.ts and derive the bullets from them; make the usage pill and Generate's cap read it. Only list features we have. Signed out, both buttons go to sign-up; signed in, Free is 'Current plan' and Upgrade is disabled with 'Pro checkout opens soon.' Unsplash placeholder photo; phones stack intro, Free, Pro."
+
 ## What we learned
+
+A single source of truth is only worth having if everything else reads it. The pricing page was the third place a plan number would have lived (after the usage pill and the Generate check), and moving all three onto `lib/plans.ts` is what makes "change one number" actually change the product. The test is simple: edit the number and see that the screen and the rule both follow. Deriving the copy from the numbers removes the last place where they could drift: a sentence.
