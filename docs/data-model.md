@@ -177,7 +177,7 @@ All ids are uuid v7 (time-ordered, so new rows sit together in the index), excep
 | `cloudinaryAssetId` | text, unique | Cloudinary's `asset_id`; Image Generation references photos by it. |
 | `width`, `height`, `bytes` | int | From Cloudinary's confirmed response. CHECK all `> 0`. |
 | `format` | text | CHECK `kind = 'result' OR (format IN ('jpg','png','webp') AND bytes <= 10485760)`. |
-| `headline` | text, nullable | CHECK `kind = 'result' OR headline IS NULL`; `char_length(headline) <= 80`. Changes in place. |
+| `headline` | text, nullable | CHECK `kind = 'result' OR headline IS NULL`; `char_length(headline) <= 80`. Changes in place. Drawn on every format as a signed Cloudinary text layer, never stored as pixels (plan 10). |
 | `createdAt` | timestamptz | |
 
 - CHECK `(kind = 'upload') = (parentId IS NULL)` and `(kind = 'upload') = (generationId IS NULL)`.
@@ -200,7 +200,7 @@ All ids are uuid v7 (time-ordered, so new rows sit together in the index), excep
 | `usageMonth` | date | The month the charge went to. A refund goes back to this month. |
 | `idempotencyKey` | text | `<message key>:<n>` for message jobs; the browser's key for fill and upscale. `UNIQUE (userId, idempotencyKey)`. |
 | `providerTaskId` | text, unique, nullable | Cloudinary's async task id. |
-| `prompt` | text, nullable | The exact text sent to the image model, written in the transaction that queues the job and sent unchanged (plan 08). CHECK `char_length(prompt) BETWEEN 1 AND 4000`. NULL only for jobs made before plan 08. Never updated. For Edit it is the full `image_to_image` prompt; for Background and Remove it is the effect string put in the signed URL, e.g. `gen_remove:prompt_the cup;remove-shadow_true` (plan 09). |
+| `prompt` | text, nullable | The exact text sent to the image model, written in the transaction that queues the job and sent unchanged (plan 08). CHECK `char_length(prompt) BETWEEN 1 AND 4000`. NULL only for jobs made before plan 08. Never updated. For Edit it is the full `image_to_image` prompt; for Background and Remove it is the effect string put in the signed URL, e.g. `gen_remove:prompt_the cup;remove-shadow_true` (plan 09). For a 16:9 fill it is the whole transformation, `b_gen_fill,c_pad,g_center,w_1920,h_1080` (`fill-v1`, plan 10). |
 | `direction` | text, nullable | The creative direction's key, e.g. `studio-v1` (`lib/actions/ad-direction.ts`); the headline plan reads its clear space (top or left) from it. CHECK `direction ~ '^[a-z]+(-[a-z]+)*-v[0-9]+$'`; CHECK `direction IS NULL OR prompt IS NOT NULL`. Keys are versioned and never reused. An edit (Edit, Background, Remove) copies its source ad's direction, so every version keeps its ad's headline space (plan 09). |
 | `error` | text, nullable | Short reason. CHECK `(status = 'failed') = (error IS NOT NULL)`; `char_length(error) <= 300`. Details go to the server log, not here. |
 | `createdAt`, `startedAt`, `finishedAt` | timestamptz | CHECK `(status IN ('succeeded','failed')) = (finishedAt IS NOT NULL)`; CHECK `status <> 'queued' OR startedAt IS NULL`. |

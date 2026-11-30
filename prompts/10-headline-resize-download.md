@@ -1,6 +1,6 @@
 # 10 · Headline, resize and download
 
-Status: approved
+Status: done
 
 <!-- review → approved → done, or dropped. Only the user approves. -->
 
@@ -149,16 +149,16 @@ No new design image: this extends plan 02's preview and plan 09's composer with 
 
 ## Steps
 
-- [ ] 1. **Probe headlines** (free): `scripts/probe-headline.ts` (`npm run probe:headline`) signs headline URLs on one stored result for: plain words, `,` `/` `%` `?` `'` `’` `&` `é` `ü` `ß`, 80 characters, and an emoji. It HEADs each and prints status and `X-Cld-Error`. It settles SDK `overlay` vs `raw_transformation` signing and the label chain. (check: every allowed string 200 with an image; the emoji is the only refusal; view 2 rendered samples.)
-- [ ] 2. **Labels in one place:** `lib/data/labels.ts` (pure) + `labels.test.mjs`; `chat-studio.tsx` uses it. (check: `npm test`; the studio's labels unchanged on a chat with edits.)
-- [ ] 3. **Headline rules:** `Headline` schema in `lib/validation.ts` + tests. (check: `npm test`.)
-- [ ] 4. **Renditions:** `urls.ts` (headline overlay; crop of the fill for 16:9; download variant), `images.ts`, `types.ts`, `chats.ts` selects (`headline`, the version's direction, latest fill and its result). (check: `npm run typecheck`; a signed 4:5 and 1:1 URL with a headline answers 200 by `curl -I`.)
-- [ ] 5. **Headline action and mode:** `saveHeadline`, `setHeadline`, the composer mode and the preview pill; tighten `findVersion`. (check: save, change and clear a headline in the UI; the `Asset.headline` row in Prisma Studio; a fill id as `adId` is refused.)
-- [ ] 6. **Fill job:** `fillRequest` (`fill-v1`) in `ad-direction.ts` + test; `effects.ts` accepts it; `engineFor`; `complete` skips auto-select without a message; `queueFill`; `extendAd`; poll includes `fill`. (check: `npm run check:db` gains a race case: two `queueFill` at once on one version → one Generation; `npm run check:provider -- --fill` runs one real fill → succeeded, child Asset, `generations/<id>` is `authenticated`.)
-- [ ] 7. **16:9 states in the preview** and the poll schema. (check: pick 16:9 → pill; Extend → Generating → wide image; reload → still there, no new job; press again → no second row.)
-- [ ] 8. **Download route and names:** `lib/data/downloads.ts`, `app/api/ads/[adId]/download/route.ts`, `Rendition.downloadUrl`. (check: `npm run check:auth`; signed-in download of each format saves `<title>-ad-n[-vk]-<fmt>.jpg` with the headline; someone else's ad → 404.)
-- [ ] 9. **Screens:** Playwright at 1440 and 390 px (emulated, `scrollWidth` = width): preview with a headline (top and left directions), the three 16:9 states, headline mode. Compare, fix, repeat.
-- [ ] 10. **Checks:** `npm run lint`, `typecheck`, `test`, `build`, `check:auth`, `check:db`; `npx prisma migrate status` clean.
+- [x] 1. **Probe headlines** (free): `scripts/probe-headline.ts` (`npm run probe:headline`) signs headline URLs on one stored result for: plain words, `,` `/` `%` `?` `'` `’` `&` `é` `ü` `ß`, 80 characters, and an emoji. It HEADs each and prints status and `X-Cld-Error`. It settles SDK `overlay` vs `raw_transformation` signing and the label chain. (check: every allowed string 200 with an image; the emoji is the only refusal; view 2 rendered samples.)
+- [x] 2. **Labels in one place:** `lib/data/labels.ts` (pure) + `labels.test.mjs`; `chat-studio.tsx` uses it. (check: `npm test`; the studio's labels unchanged on a chat with edits.)
+- [x] 3. **Headline rules:** `Headline` schema in `lib/validation.ts` + tests. (check: `npm test`.)
+- [x] 4. **Renditions:** `urls.ts` (headline overlay; crop of the fill for 16:9; download variant), `images.ts`, `types.ts`, `chats.ts` selects (`headline`, the version's direction, latest fill and its result). (check: `npm run typecheck`; a signed 4:5 and 1:1 URL with a headline answers 200 by `curl -I`.)
+- [x] 5. **Headline action and mode:** `saveHeadline`, `setHeadline`, the composer mode and the preview pill; tighten `findVersion`. (check: save, change and clear a headline in the UI; the `Asset.headline` row in Prisma Studio; a fill id as `adId` is refused.)
+- [x] 6. **Fill job:** `fillRequest` (`fill-v1`) in `ad-direction.ts` + test; `effects.ts` accepts it; `engineFor`; `complete` skips auto-select without a message; `queueFill`; `extendAd`; poll includes `fill`. (check: `npm run check:db` gains a race case: two `queueFill` at once on one version → one Generation; `npm run check:provider -- --fill` runs one real fill → succeeded, child Asset, `generations/<id>` is `authenticated`.)
+- [x] 7. **16:9 states in the preview** and the poll schema. (check: pick 16:9 → pill; Extend → Generating → wide image; reload → still there, no new job; press again → no second row.)
+- [x] 8. **Download route and names:** `lib/data/downloads.ts`, `app/api/ads/[adId]/download/route.ts`, `Rendition.downloadUrl`. (check: `npm run check:auth`; signed-in download of each format saves `<title>-ad-n[-vk]-<fmt>.jpg` with the headline; someone else's ad → 404.)
+- [x] 9. **Screens:** Playwright at 1440 and 390 px (emulated, `scrollWidth` = width): preview with a headline (top and left directions), the three 16:9 states, headline mode. Compare, fix, repeat.
+- [x] 10. **Checks:** `npm run lint`, `typecheck`, `test`, `build`, `check:auth`, `check:db`; `npx prisma migrate status` clean.
 
 ## Files
 
@@ -201,4 +201,31 @@ No new design image: this extends plan 02's preview and plan 09's composer with 
 
 ## Result
 
+Shipped on 2026-11-30 as planned, with the differences below. A user can write a headline on any version (drawn by Cloudinary as a signed text layer, ink on a cream label, in the top band or left column its direction kept clear). 1:1 and 4:5 are `c_fill,g_auto` crops with the headline drawn after the crop. 16:9 is offered as **Extend to 16:9**, runs one `b_gen_fill` job per version, and every later 16:9 view, headline change and download is a crop of that stored fill. Downloads go through `GET /api/ads/<id>/download` and arrive as `<chat title>-ad-<n>[-v<k>]-<format>.jpg`.
+
+**Evidence**
+
+- `npm run probe:headline`: 12 headlines (`,` `/` `%` `?` `'` `’` `&` `–` `é` `ß` `$` `€` `£` `#` `+` `"` `“”` `!`, Thai, Vietnamese, 80 characters) render 200; the SDK's two signing paths get **401** for every one; an emoji gets 400. The app's own `signedRenditionUrl`: 1:1, 4:5 and 16:9 × top and left all 200; the download serves `attachment; filename="cold-brew-ad-2-v3-4x5.jpg"`.
+- `npm test`: 36/36 (labels, headline rules, `fill-v1`).
+- `npm run check:db`: all pass, including the plan 10 section: two Extend presses at once make **one** fill row; the same press again and a press after it finished both get that row; the fill is a child Asset, never selected, never an ad; a fill's id is refused by Edit, Headline, Extend and Select; another user can't extend or download; a failed fill can be tried again; downloads are named `…-ad-1-v1-4x5` / `…-ad-1-v2-1x1` like the studio.
+- `npm run check:provider -- --fill`: one real fill, 423 → 200 in 12 s, stored as a private 1920×1080 `png` at `generations/<id>`, child of the ad; its 16:9 rendition with a headline loads; extending again reuses it.
+- Browser (`next build && next start`, headless Chrome, signed in as the seed account): headline saved on a `left` ad and a `top` ad; 1:1, 4:5 and 16:9 render with it; 16:9 went "16:9 extends the picture with AI · uses 1 generation." → Waiting → "Extending to 16:9 · about 20 s" → the wide ad in 18 s. **The principle:** after that, two headline changes, 16:9 views and a 16:9 download left exactly one fill row for the version (cost 0, no message), and the download URL is a crop of `generations/<fill id>`. The route answers 302 `private, no-store`; Cloudinary answers `attachment; filename="saassy-classic-ads-with-woobly-typography-ad-1-16x9.jpg"`. A random uuid, a malformed id, a fill's id and a bad format all get the same 404 body. 1440 and 390 px screenshots; `scrollWidth` 390.
+- `lint`, `typecheck`, `build`, `check:auth` (6 actions, 2 route handlers), `prisma migrate status` clean.
+
+**Differences from the plan**
+
+- **Headline characters: Latin (Vietnamese included) and Thai, not "any language".** Cyrillic and Japanese render with status 200 but as empty boxes: Chakra Petch has no glyphs for them. A 200 isn't proof; looking at the pixels was.
+- **Renditions are signed by our own 10-line signer** (`signTransformation` in `urls.ts`) over the decoded transformation, because the SDK signs the encoded form and Cloudinary refuses it for every text layer. Photos and effect URLs keep the SDK (they have no encoded text).
+- **The label** is a cream padding border plus a 3 px ink border, square corners (the probe's chain). 16:9 with a top headline wraps at 60 % of the width, not 84 %, so the label isn't a full-width bar.
+- **`FILL_COST` and the engine** live in a new `lib/actions/fill.ts`, not `edit.ts`: the fill isn't an edit pill.
+- **Live updates:** instead of "refreshed data wins once nothing is in flight", polled answers now belong to the server render they were asked against. A new render (after saving a headline or pressing Extend) discards older answers, so the Extend pill can't flash back for a tick.
+- **"Another user's download is 404"** is proven with the real `getDownload` in `check:db`. No other dev account has a finished ad to try in the browser.
+- **Known difference from a single action row:** at 1440 px the preview's four buttons don't fit in its 30rem column, so Download wraps to a second centred row (as on phones).
+
+**Spent:** 2 real `b_gen_fill` (about 50 transformations each, ≈ 0.1 Cloudinary credits in all) and a few dozen ordinary transformations for the probe and headlines. 0 Image Generation runs, 0 app generations.
+
+**One prompt that would have done this in one pass:** "Draw headlines as a Cloudinary text layer in Chakra Petch through `@google`, signed over the decoded transformation with our own signer (the SDK's signature is refused), with `,` `/` `%` double-encoded; allow only the scripts the font draws and look at rendered pixels to decide. Keep 1:1/4:5 as `c_fill,g_auto` with the headline after the crop. Make 16:9 a `b_gen_fill` job on the effect engine, once per version by the existing partial unique index, stored as a child Asset that is never an ad, and crop every 16:9 from it. Name downloads in a redirecting route with one shared labelling function."
+
 ## What we learned
+
+Cheap and expensive work want opposite designs. The headline and the crops are derived on every request from a short string, so they can change freely and cost almost nothing. The fill is expensive, so it is made once, stored, and everything wide is derived from that copy. "Once" is a database fact, not an `if` in code: a partial unique index turned two simultaneous presses into one job without a lock. And a 200 is not proof that an image is right: a signature, a font and a glyph can each fail while the status code says everything is fine.
