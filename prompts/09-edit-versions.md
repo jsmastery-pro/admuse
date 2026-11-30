@@ -167,7 +167,7 @@ They press the yellow action button. The request appears in the conversation, ta
 
 ## Steps
 
-- [ ] 1. `lib/cloudinary/effects.ts`:
+- [x] 1. `lib/cloudinary/effects.ts`:
   - `effectUrl(sourcePublicId, effect)` (signed, `authenticated`, `.png`, no `f_auto`);
   - `checkEffect(url)` → `ready` | `waiting` | `refused` | `unreachable` (zod on headers);
   - `storeEffect(url, publicId)` (an upload from the URL with our preset, `type: authenticated`, `overwrite: false`, 30 s timeout).
@@ -178,6 +178,14 @@ They press the yellow action button. The request appears in the conversation, ta
   - what an unknown Remove object returns.
 
   (check: `npm run typecheck`; the probe prints status codes, timings and `X-Cld-Error`, then deletes its files.)
+
+  **Found:**
+  - HEAD starts the effect and answers `423` until it is ready: Background (seed only) took 29 s, Remove 19 s.
+  - A seed works without a prompt.
+  - Store, then a repeat of the store, then `finalizeResult`: all ok, and the result is already private.
+  - **Signing:** Cloudinary checks the signature against the *decoded* transformation. `{ effect }` with a pre-encoded `%20` next to a `;` is refused (401), so `effectUrl` passes the plain words through `raw_transformation`, and the SDK writes the `%20` itself. That makes the saved effect strings plain text (`gen_remove:prompt_the cup;remove-shadow_true`).
+  - Remove of an object that isn't there answers `200`: it would store an unchanged version (see Risks).
+  - Spent: 1 Background, 1 Remove.
 - [ ] 2. `lib/actions/ad-direction.ts`: `editPrompt` (`edit-v1`), `backgroundEffect`, `removeEffect`, `effectWords`, `seedFor(idempotencyKey)`. `lib/actions/edit.ts`: engine and cost per pill (0). (check: `npm test`. The cleaned words never contain `, ; : / _ ( ) %`; the seed is deterministic per key; empty Background words drop the prompt part; Edit has the clean-image line.)
 - [ ] 3. `lib/data/edits.ts`:
   - `queueEdit`: the transaction above, plus repeat handling;
