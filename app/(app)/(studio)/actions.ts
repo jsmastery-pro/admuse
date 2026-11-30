@@ -17,8 +17,8 @@ import { createChatWithPhoto } from "@/lib/data/chats";
 import { queueEdit, saveHeadline, selectAd as saveSelection } from "@/lib/data/edits";
 import { queueFill } from "@/lib/data/renditions";
 import { EDIT_ACTIONS, hasUsableWords } from "@/lib/actions/edit";
-import { FREE_PLAN_PLACEHOLDER } from "@/lib/data/usage";
 import { runJobs } from "@/lib/jobs/run";
+import { PLANS } from "@/lib/plans";
 import { checkHeadline, cleanHeadline, PROMPT_MAX } from "@/lib/validation";
 import { cleanBrief } from "@/lib/actions/ad-direction";
 
@@ -61,8 +61,8 @@ export async function createChat(input: z.input<typeof CreateChatInput>): Promis
   const parsed = CreateChatInput.safeParse(input);
   if (!parsed.success) return { error: "Check the photo and the prompt, then try again." };
   const { publicId, prompt, variations, idempotencyKey } = parsed.data;
-  // PLACEHOLDER plan limit until lib/entitlements.ts reads Clerk Billing.
-  if (variations > FREE_PLAN_PLACEHOLDER.maxVariations) return { error: PROBLEMS.too_many };
+  // Everyone is on Free until lib/entitlements.ts reads Clerk Billing (plan 11).
+  if (variations > PLANS.free.maxVariations) return { error: PROBLEMS.too_many };
 
   // Ask Cloudinary, not the browser: is this the caller's private photo, and what is it?
   const confirmed = await confirmUpload(userId, publicId);

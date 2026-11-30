@@ -7,11 +7,9 @@
  * equals the ledger. Rejected: summing Generation costs on every page load.
  */
 import { connection } from "next/server";
+import { PLANS } from "@/lib/plans";
 import { prisma } from "@/lib/prisma";
 import type { Usage } from "./types";
-
-/** PLACEHOLDER: the Free plan's numbers, until `lib/entitlements.ts` reads Clerk Billing. */
-export const FREE_PLAN_PLACEHOLDER = { limit: 10, maxVariations: 2 };
 
 /** The first day of `date`'s UTC calendar month: the key of a `UsageMonth` row. */
 export function monthOf(date: Date): Date {
@@ -28,5 +26,7 @@ export async function getUsage(userId: string): Promise<Usage> {
     where: { userId_month: { userId, month } },
     select: { used: true },
   });
-  return { used: row?.used ?? 0, ...FREE_PLAN_PLACEHOLDER };
+  // Everyone is on Free until Clerk Billing: `lib/entitlements.ts` will pick the plan.
+  const plan = PLANS.free;
+  return { used: row?.used ?? 0, limit: plan.generationsPerMonth, maxVariations: plan.maxVariations };
 }

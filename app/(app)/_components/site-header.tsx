@@ -17,9 +17,16 @@ async function HeaderUsage() {
  * only the usage number streams in.
  *
  * The account menu lives at the bottom of the studio sidebar from 1280 px; below
- * that the sidebar folds away, so the menu shows here instead.
+ * that the sidebar folds away, so the menu shows here instead (`below-xl`).
+ * Pages without the sidebar (pricing) pass `always`.
  */
-export function SiteHeader({ active }: { active: HeaderSection }) {
+export function SiteHeader({
+  active,
+  accountMenu = "below-xl",
+}: {
+  active: HeaderSection;
+  accountMenu?: "below-xl" | "always";
+}) {
   return (
     <AppHeader
       active={active}
@@ -30,7 +37,7 @@ export function SiteHeader({ active }: { active: HeaderSection }) {
               <HeaderUsage />
             </Suspense>
           </InlineError>
-          <div className="flex xl:hidden">
+          <div className={accountMenu === "always" ? "flex" : "flex xl:hidden"}>
             <AccountMenu place="header" />
           </div>
         </>
