@@ -1,6 +1,9 @@
 /**
- * Run AI jobs (plan 07). `createChat` calls `runJobs` in `after()`, once the transaction
- * that queued them has committed, so the browser already has its answer.
+ * Run AI jobs (plan 07). `createChat` and `editAd` call `runJobs` in `after()`, once the
+ * transaction that queued them has committed, so the browser already has its answer.
+ *
+ * Two engines (plan 09): Generate and Edit go through the Image Generation API (below);
+ * Background and Remove are Cloudinary effects (`runEffect`, further down).
  *
  * One job, step by step (transaction → network call → transaction, invariant 5):
  *   1. claim         queued → running (0 rows: someone else has it; stop)
@@ -16,7 +19,10 @@
  * If this process dies mid-job, the row stays `running` for the sweeper (lesson 12).
  */
 import { prisma } from "@/lib/prisma";
+import { EDITS } from "@/lib/actions/edit";
+import { checkEffect, effectUrl, storeEffect } from "@/lib/cloudinary/effects";
 import { checkTask, finalizeResult, resultPublicId, startGeneration } from "@/lib/cloudinary/generation";
+import type { GenerationAction } from "@/lib/generated/prisma/client";
 import { claim, complete, fail, saveTask } from "./transitions";
 
 const TICK_MS = 2_000;
@@ -49,8 +55,9 @@ async function run(userId: string, jobId: string, tag: string): Promise<void> {
     where: { id: jobId, userId },
     select: {
       startedAt: true,
+      action: true,
       prompt: true,
-      sourceAsset: { select: { cloudinaryAssetId: true } },
+      sourceAsset: { select: { cloudinaryAssetId: true, publicId: true } },
     },
   });
   // Plan 08: send only what was saved when the job was queued. A job queued before the
@@ -64,6 +71,11 @@ async function run(userId: string, jobId: string, tag: string): Promise<void> {
   const publicId = resultPublicId(jobId);
   const deadline = (job.startedAt ?? new Date()).getTime() + DEADLINE_MS;
   const began = Date.now();
+
+  if (engineFor(job.action) === "effect") {
+    await runEffect({ userId, jobId, tag, sourcePublicId: job.sourceAsset.publicId, effect: job.prompt, publicId, deadline });
+    return;
+  }
 
   const start = await startGeneration({
     publicId,
@@ -130,6 +142,82 @@ async function run(userId: string, jobId: string, tag: string): Promise<void> {
     return;
   }
   const reason = `timed out after ${DEADLINE_MS / 1000} s${lastProblem ? ` (${lastProblem})` : ""}`;
+  console.warn(tag, reason);
+  await fail(userId, jobId, reason);
+}
+
+/** Which engine runs a job: the pill table in `lib/actions/edit.ts`; Generate is Image Generation. */
+function engineFor(action: GenerationAction) {
+  return action in EDITS ? EDITS[action as keyof typeof EDITS].engine : "image_to_image";
+}
+
+type EffectJob = {
+  userId: string;
+  jobId: string;
+  tag: string;
+  sourcePublicId: string;
+  /** The effect string saved on the job (`Generation.prompt`), sent unchanged. */
+  effect: string;
+  publicId: string;
+  deadline: number;
+};
+
+/**
+ * Background and Remove (plan 09). No task id here: the effect is named by its signed URL,
+ * so every step can repeat without billing again (invariant 10).
+ *   1. check   [network] HEAD the effect URL every 2 s: 423 waits, 200 is ready, 4xx fails
+ *   2. store   [network] upload that URL to generations/<id> (overwrite: false, safe to repeat)
+ *   3. find    [network] finalizeResult: private, read back, validated
+ *   4. complete or fail [transaction]
+ */
+async function runEffect({ userId, jobId, tag, sourcePublicId, effect, publicId, deadline }: EffectJob): Promise<void> {
+  let url: string;
+  try {
+    url = effectUrl(sourcePublicId, effect);
+  } catch {
+    // The saved effect isn't one ad-direction.ts writes. Send nothing.
+    await fail(userId, jobId, "invalid saved effect");
+    return;
+  }
+
+  const began = Date.now();
+  let ready = false;
+  let lastProblem = "";
+  while (Date.now() < deadline) {
+    if (!ready) {
+      const state = await checkEffect(url);
+      if (state.state === "refused") {
+        console.warn(tag, state.reason);
+        await fail(userId, jobId, state.reason);
+        return;
+      }
+      if (state.state === "unreachable") lastProblem = state.reason;
+      if (state.state === "ready") {
+        ready = true;
+        console.info(tag, `effect ready in ${Math.round((Date.now() - began) / 1000)} s`);
+      }
+    }
+
+    if (ready) {
+      const stored = await storeEffect(url, publicId);
+      if (!stored.ok) lastProblem = stored.reason; // maybe stored anyway: look for it
+      const found = await finalizeResult(publicId);
+      if (found.state === "ready") {
+        if (await complete(userId, jobId, found.result)) console.info(tag, "succeeded");
+        return;
+      }
+      if (found.state === "retry") lastProblem = found.reason;
+    }
+    await sleep(TICK_MS);
+  }
+
+  // Deadline: one last look, so a copy that landed just now still counts.
+  const last = await finalizeResult(publicId);
+  if (last.state === "ready") {
+    if (await complete(userId, jobId, last.result)) console.info(tag, "succeeded at the deadline");
+    return;
+  }
+  const reason = `timed out after ${DEADLINE_MS / 1000} s${lastProblem ? ` (${lastProblem})` : ready ? "" : " (effect not ready)"}`;
   console.warn(tag, reason);
   await fail(userId, jobId, reason);
 }

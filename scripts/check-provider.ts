@@ -4,6 +4,8 @@
  *
  *   1. A refused start (free): a job whose photo has an `asset_id` Cloudinary doesn't know.
  *      Expect: the job fails with "refused: …", no task id, nothing billed.
+ *      Then (plan 09, free) Background and Remove on a version whose file Cloudinary doesn't
+ *      have, through the real `queueEdit` and `runJob`: refused by the effect URL, no file.
  *   2. One real generation (asks first; `--yes` skips the question): a product photo is
  *      uploaded as a private check image, then `runJob` starts, checks, renames and
  *      completes it. Expect: succeeded, a private result at `generations/<id>`, an unsigned
@@ -17,7 +19,9 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { createInterface } from "node:readline/promises";
 import { adPrompt, directionFor } from "@/lib/actions/ad-direction";
 import { credentials, describe, sdk, withTimeout } from "@/lib/cloudinary/client";
-import { resultPublicId } from "@/lib/cloudinary/generation";
+import { finalizeResult, resultPublicId } from "@/lib/cloudinary/generation";
+import { queueEdit } from "@/lib/data/edits";
+import { claim, complete } from "@/lib/jobs/transitions";
 import { signedRenditionUrl } from "@/lib/cloudinary/urls";
 import { monthOf } from "@/lib/data/usage";
 import { runJob } from "@/lib/jobs/run";
@@ -93,6 +97,44 @@ async function refusedStart(userId: string) {
   );
 }
 
+async function refusedEffects(userId: string) {
+  // A finished version whose file isn't in Cloudinary: a generate job completed by hand.
+  const source = await queueJob(userId, {
+    publicId: `checks/provider/${randomUUID()}`,
+    assetId: randomBytes(16).toString("hex"),
+    width: 10,
+    height: 10,
+    bytes: 100,
+  });
+  await claim(userId, source.id);
+  await complete(userId, source.id, {
+    publicId: `checks/provider/${randomUUID()}`,
+    cloudinaryAssetId: randomBytes(16).toString("hex"),
+    format: "png",
+    bytes: 100,
+    width: 10,
+    height: 10,
+  });
+
+  for (const [action, text] of [["background", ""], ["remove", "the shadow"]] as const) {
+    const queued = await queueEdit(userId, { chatId: source.chatId, adId: source.id, action, text, idempotencyKey: randomUUID() });
+    if (!queued.ok) {
+      report(false, `${action}: queue`, queued.reason);
+      continue;
+    }
+    const jobId = queued.jobIds[0];
+    const began = Date.now();
+    await runJob(userId, jobId);
+    const after = await prisma.generation.findUniqueOrThrow({ where: { id: jobId } });
+    const file = await finalizeResult(resultPublicId(jobId));
+    report(
+      after.status === "failed" && (after.error ?? "").startsWith("refused: Resource not found") && file.state === "missing",
+      `${action[0].toUpperCase()}${action.slice(1)} on a version Cloudinary doesn't have fails without a file`,
+      `${after.status}, "${after.error?.slice(0, 40)}…", file ${file.state}, ${Date.now() - began} ms`,
+    );
+  }
+}
+
 async function ask(): Promise<boolean> {
   if (process.argv.includes("--yes")) return true;
   const rl = createInterface({ input: process.stdin, output: process.stdout });
@@ -159,6 +201,7 @@ async function main() {
   const cleanup: string[] = [];
   try {
     await refusedStart(userId);
+    await refusedEffects(userId);
     if (await ask()) {
       await realGeneration(userId, cleanup);
     } else {
