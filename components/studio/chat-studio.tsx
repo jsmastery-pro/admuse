@@ -2,15 +2,15 @@
 
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
-import { Crop, Eraser, Pencil, Plus, RotateCcw, Sparkles, Wallpaper, Zap, type LucideIcon } from "lucide-react";
+import { Crop, Eraser, Pencil, Plus, RotateCcw, Sparkles, Type, Wallpaper, Zap, type LucideIcon } from "lucide-react";
 import { Button, buttonStyles } from "@/components/ui/button";
 import { thinScrollbar } from "@/components/ui/styles";
 import { ImageTile } from "@/components/ui/image-tile";
 import { Tag } from "@/components/ui/tag";
-import { editAd, selectAd } from "@/app/(app)/(studio)/actions";
+import { editAd, selectAd, setHeadline } from "@/app/(app)/(studio)/actions";
 import type { Ad, AdFormat, AssistantMessage, Chat, Message, Usage } from "@/lib/data/types";
 import { nameAds } from "@/lib/data/labels";
-import { checkPrompt, PROMPT_MAX } from "@/lib/validation";
+import { checkHeadline, checkPrompt, cleanHeadline, PROMPT_MAX } from "@/lib/validation";
 import { AdTile } from "./ad-tile";
 import { Composer, NOT_CONNECTED } from "./composer";
 import { MessageBubble } from "./message-bubble";
@@ -21,9 +21,12 @@ import { useAdUpdates } from "./use-ad-updates";
 
 type ChatStudioProps = { chat: Chat; usage: Usage };
 
-/** What the composer sends: a new ad, or one of the edit pills on the selected version (plan 09). */
-type Mode = "generate" | "edit" | "background" | "remove";
-type EditMode = Exclude<Mode, "generate">;
+/**
+ * What the composer sends: a new ad, one of the edit pills on the selected version (plan 09),
+ * or that version's headline (plan 10: free, drawn by Cloudinary, no new image).
+ */
+type Mode = "generate" | "edit" | "background" | "remove" | "headline";
+type EditMode = Exclude<Mode, "generate" | "headline">;
 
 const MODES: Record<EditMode, { pill: string; icon: LucideIcon; submit: string; placeholder: (name: string) => string }> = {
   edit: { pill: "Edit", icon: Pencil, submit: "Apply edit", placeholder: (name) => `Describe your edit to ${name}…` },
@@ -128,14 +131,20 @@ export function ChatStudio({ chat, usage }: ChatStudioProps) {
 
   function select(id: string, fromConversation = false) {
     setSelectedId(id);
+    // Writing a headline follows the selection: show the newly picked version's words.
+    if (mode === "headline") setPrompt(finished.find((ad) => ad.id === id)?.headline ?? "");
     if (fromConversation) showPreview();
     // Remember it, so a reload opens the same version. Free; if it fails, the local pick stays.
     selectAd({ chatId: chat.id, adId: id }).catch(() => {});
   }
 
-  function toggleMode(next: EditMode) {
+  function toggleMode(next: EditMode | "headline") {
     if (!selected) return;
-    setMode((current) => (current === next ? "generate" : next));
+    const leaving = mode === next;
+    setMode(leaving ? "generate" : next);
+    // The headline field starts from the version's current words; other modes start empty.
+    if (!leaving && next === "headline") setPrompt(selected.headline ?? "");
+    else if (mode === "headline") setPrompt("");
     setError(null);
     setNotice(null);
     inputRef.current?.focus();
@@ -146,7 +155,31 @@ export function ChatStudio({ chat, usage }: ChatStudioProps) {
     if (fromConversation) showPreview();
   }
 
+  function submitHeadline(ad: Ad) {
+    const headline = cleanHeadline(prompt);
+    const problem = checkHeadline(headline);
+    setError(problem);
+    setNotice(null);
+    if (problem) return;
+    startSending(async () => {
+      try {
+        // Setting a value is naturally idempotent: a repeat writes the same words.
+        const result = await setHeadline({ chatId: chat.id, adId: ad.id, headline });
+        if ("error" in result) return setError(result.error);
+        setPrompt("");
+        setMode("generate");
+        setNotice(headline ? "Headline saved." : "Headline removed.");
+      } catch {
+        setError("We couldn't reach AdMuse. Try again.");
+      }
+    });
+  }
+
   function submit() {
+    if (mode === "headline") {
+      if (!selected) return setError("Pick a finished ad first.");
+      return submitHeadline(selected);
+    }
     if (mode === "generate") {
       const problem = checkPrompt(prompt);
       setError(problem);
@@ -183,8 +216,12 @@ export function ChatStudio({ chat, usage }: ChatStudioProps) {
     });
   }
 
-  const modeInfo = mode === "generate" ? null : MODES[mode];
+  const modeInfo = mode === "generate" || mode === "headline" ? null : MODES[mode];
   const selectedName = selected ? labelFor(selected.id) : "";
+  const writingHeadline = mode === "headline";
+  // Headlines are free, so they never wait for credits.
+  const blocked = writingHeadline ? sending : !canAfford || sending;
+  const headlineSubmit = !cleanHeadline(prompt) && selected?.headline ? "Remove headline" : "Save headline";
 
   return (
     <div className="grid gap-4 md:grid-cols-2 xl:min-h-0 xl:grid-cols-[1fr_30rem] xl:grid-rows-[minmax(0,1fr)]">
@@ -254,15 +291,27 @@ export function ChatStudio({ chat, usage }: ChatStudioProps) {
           onPromptChange={setPrompt}
           error={error}
           inputRef={inputRef}
-          icon={modeInfo?.icon ?? Sparkles}
-          placeholder={modeInfo && selected ? modeInfo.placeholder(selectedName) : "Describe your next ad…"}
-          disabled={!canAfford || sending}
+          icon={writingHeadline ? Type : (modeInfo?.icon ?? Sparkles)}
+          placeholder={
+            writingHeadline && selected
+              ? `Write a headline for ${selectedName}…`
+              : modeInfo && selected
+                ? modeInfo.placeholder(selectedName)
+                : "Describe your next ad…"
+          }
+          disabled={blocked}
           onSubmit={submit}
           notice={notice}
         >
           <div className="flex flex-wrap gap-2">
-            <Button type="submit" size="sm" variant="action" icon={modeInfo?.icon ?? Sparkles} disabled={!canAfford || sending}>
-              {sending ? "Sending…" : (modeInfo?.submit ?? "Generate")}
+            <Button
+              type="submit"
+              size="sm"
+              variant="action"
+              icon={writingHeadline ? Type : (modeInfo?.icon ?? Sparkles)}
+              disabled={blocked}
+            >
+              {sending ? "Sending…" : writingHeadline ? headlineSubmit : (modeInfo?.submit ?? "Generate")}
             </Button>
             {(Object.keys(MODES) as EditMode[]).map((key) => (
               <Button
@@ -279,6 +328,16 @@ export function ChatStudio({ chat, usage }: ChatStudioProps) {
             ))}
             <Button
               size="sm"
+              icon={Type}
+              onClick={() => toggleMode("headline")}
+              disabled={!selected || sending}
+              aria-pressed={writingHeadline}
+              className="aria-pressed:bg-mint"
+            >
+              Headline
+            </Button>
+            <Button
+              size="sm"
               icon={Crop}
               onClick={() => toggleResize(true)}
               disabled={!selected}
@@ -293,9 +352,11 @@ export function ChatStudio({ chat, usage }: ChatStudioProps) {
             </Link>
           </div>
           <p className="text-xs text-ink-muted">
-            {canAfford
-              ? `Uses ${cost} of your ${left} left this month.`
-              : "Not enough generations left this month."}
+            {writingHeadline
+              ? "Headlines are free."
+              : canAfford
+                ? `Uses ${cost} of your ${left} left this month.`
+                : "Not enough generations left this month."}
           </p>
         </Composer>
       </StudioPanel>
@@ -311,6 +372,8 @@ export function ChatStudio({ chat, usage }: ChatStudioProps) {
         resizeOpen={resizeOpen}
         onToggleResize={() => toggleResize()}
         onEdit={() => toggleMode("edit")}
+        onHeadline={() => toggleMode("headline")}
+        headlineActive={writingHeadline}
         emptyText={emptyText}
       />
     </div>

@@ -1,4 +1,4 @@
-import { Crop, Download, Pencil } from "lucide-react";
+import { Crop, Download, Pencil, Type } from "lucide-react";
 import { Barcode } from "@/components/ui/barcode";
 import { Button, buttonStyles } from "@/components/ui/button";
 import { ChoicePills } from "@/components/ui/choice-pills";
@@ -25,6 +25,9 @@ type PreviewPanelProps = {
   resizeOpen: boolean;
   onToggleResize: () => void;
   onEdit: () => void;
+  /** Write this version's headline in the composer (plan 10). */
+  onHeadline: () => void;
+  headlineActive: boolean;
   /** What to say when there's nothing to show yet, e.g. "Generating 2 ads · about 30 s". */
   emptyText: string;
 };
@@ -45,6 +48,8 @@ export function PreviewPanel({
   resizeOpen,
   onToggleResize,
   onEdit,
+  onHeadline,
+  headlineActive,
   emptyText,
 }: PreviewPanelProps) {
   const rendition = ad?.formats?.[format] ?? null;
@@ -139,6 +144,16 @@ export function PreviewPanel({
       <div className="flex shrink-0 flex-wrap justify-center gap-3">
         <Button size="sm" icon={Pencil} onClick={onEdit} disabled={!ad}>
           Edit
+        </Button>
+        <Button
+          size="sm"
+          icon={Type}
+          onClick={onHeadline}
+          disabled={!ad}
+          aria-pressed={headlineActive}
+          className="aria-pressed:bg-mint"
+        >
+          Headline
         </Button>
         <Button
           size="sm"

@@ -39,12 +39,17 @@ class Refused extends Error {
   }
 }
 
-/** The finished image an ad id names, in this chat, of this user. Null for anything else. */
-async function findVersion(db: Prisma.TransactionClient | typeof prisma, userId: string, chatId: string, adId: string) {
+/**
+ * The finished image an ad id names, in this chat, of this user. Null for anything else.
+ * Exported for the 16:9 fill (`renditions.ts`); every caller is scoped by `userId`.
+ */
+export async function findVersion(db: Prisma.TransactionClient | typeof prisma, userId: string, chatId: string, adId: string) {
   if (!z.uuid().safeParse(adId).success || !z.uuid().safeParse(chatId).success) return null;
   return db.asset.findFirst({
     // A result Asset exists only for a succeeded job (written in the same transaction).
-    where: { generationId: adId, chatId, userId, kind: "result" },
+    // Only a message's job makes an ad: a 16:9 fill (no message) is a rendition of one,
+    // so its id can't be edited, selected, headlined or extended as if it were an ad (plan 10).
+    where: { generationId: adId, chatId, userId, kind: "result", generation: { is: { messageId: { not: null } } } },
     select: { id: true, publicId: true, generation: { select: { direction: true } } },
   });
 }
@@ -122,4 +127,25 @@ export async function selectAd(userId: string, chatId: string, adId: string): Pr
   if (!version) return false;
   const { count } = await prisma.chat.updateMany({ where: { id: chatId, userId }, data: { selectedAssetId: version.id } });
   return count === 1;
+}
+
+export type SaveHeadlineResult = { ok: true } | { ok: false; reason: "not_found" | "sample" };
+
+/**
+ * Set or clear the headline Cloudinary draws on every format of this version (plan 10).
+ * Free presentation data that changes in place (invariant 6): no new image, no new
+ * version, no message. `headline` is already cleaned and checked (`checkHeadline`); null
+ * removes it. The CHECKs allow it only on a result, at most 80 characters.
+ */
+export async function saveHeadline(
+  userId: string,
+  chatId: string,
+  adId: string,
+  headline: string | null,
+): Promise<SaveHeadlineResult> {
+  const version = await findVersion(prisma, userId, chatId, adId);
+  if (!version) return { ok: false, reason: "not_found" };
+  if (version.publicId.startsWith(PLACEHOLDER_PREFIX)) return { ok: false, reason: "sample" };
+  const { count } = await prisma.asset.updateMany({ where: { id: version.id, userId, kind: "result" }, data: { headline } });
+  return count === 1 ? { ok: true } : { ok: false, reason: "not_found" };
 }

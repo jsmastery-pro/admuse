@@ -1,7 +1,8 @@
 "use server";
 
 /**
- * The studio's server actions: new chat (plan 06), edits and selection (plan 09).
+ * The studio's server actions: new chat (plan 06), edits and selection (plan 09),
+ * headlines and the 16:9 fill (plan 10).
  * Server actions are public endpoints: each
  * one checks the user first, validates its input, then scopes everything by userId.
  * `npm run check:auth` proves the first part.
@@ -13,11 +14,11 @@ import { z } from "zod";
 import { requireUserId } from "@/lib/auth";
 import { confirmUpload, signUpload, type SignedUpload } from "@/lib/cloudinary/uploads";
 import { createChatWithPhoto } from "@/lib/data/chats";
-import { queueEdit, selectAd as saveSelection } from "@/lib/data/edits";
+import { queueEdit, saveHeadline, selectAd as saveSelection } from "@/lib/data/edits";
 import { EDIT_ACTIONS, hasUsableWords } from "@/lib/actions/edit";
 import { FREE_PLAN_PLACEHOLDER } from "@/lib/data/usage";
 import { runJobs } from "@/lib/jobs/run";
-import { PROMPT_MAX } from "@/lib/validation";
+import { checkHeadline, cleanHeadline, PROMPT_MAX } from "@/lib/validation";
 import { cleanBrief } from "@/lib/actions/ad-direction";
 
 /**
@@ -125,4 +126,36 @@ export async function selectAd(input: z.input<typeof SelectAdInput>): Promise<{ 
   const parsed = SelectAdInput.safeParse(input);
   if (!parsed.success) return { ok: false };
   return { ok: await saveSelection(userId, parsed.data.chatId, parsed.data.adId) };
+}
+
+const HeadlineInput = z.object({
+  chatId: z.uuid(),
+  adId: z.uuid(),
+  // Cleaned to one line here; `checkHeadline` below decides what Cloudinary can draw.
+  headline: z.string().max(PROMPT_MAX).transform(cleanHeadline),
+});
+
+const HEADLINE_PROBLEMS = {
+  not_found: "That ad isn't available. Pick another one.",
+  sample: "Sample ads can't take a headline.",
+} as const;
+
+/**
+ * Set or clear one version's headline (plan 10). Free: one row's `headline` changes and
+ * every format's signed URL draws the new words. Nothing is sent to Cloudinary here; the
+ * next view renders it. An empty headline removes it.
+ */
+export async function setHeadline(input: z.input<typeof HeadlineInput>): Promise<{ ok: true } | { error: string }> {
+  const userId = await requireUserId();
+  const parsed = HeadlineInput.safeParse(input);
+  if (!parsed.success) return { error: "Check the headline, then try again." };
+  const { chatId, adId, headline } = parsed.data;
+  const problem = checkHeadline(headline);
+  if (problem) return { error: problem };
+
+  const saved = await saveHeadline(userId, chatId, adId, headline || null);
+  if (!saved.ok) return { error: HEADLINE_PROBLEMS[saved.reason] };
+  // The page re-renders with URLs signed for the new words.
+  refresh();
+  return { ok: true };
 }
