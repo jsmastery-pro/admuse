@@ -4,7 +4,8 @@ import { Button, buttonStyles } from "@/components/ui/button";
 import { ChoicePills } from "@/components/ui/choice-pills";
 import { ImageTile } from "@/components/ui/image-tile";
 import { cx } from "@/lib/cx";
-import { AD_FORMATS, type Ad, type AdFormat } from "@/lib/data/types";
+import { thinScrollbar } from "@/components/ui/styles";
+import { AD_FORMATS, type Ad, type AdAction, type AdFormat } from "@/lib/data/types";
 import { AdTile } from "./ad-tile";
 import { StudioPanel } from "./studio-panel";
 
@@ -15,6 +16,8 @@ type PreviewPanelProps = {
   ad: Ad | null;
   /** Ads from the same prompt, shown as thumbnails. */
   siblings: Ad[];
+  /** The ad's family, oldest first: its original and every edit made from it (plan 09). */
+  versions: Ad[];
   labelFor: (adId: string) => string;
   onSelect: (adId: string) => void;
   format: AdFormat;
@@ -34,6 +37,7 @@ type PreviewPanelProps = {
 export function PreviewPanel({
   ad,
   siblings,
+  versions,
   labelFor,
   onSelect,
   format,
@@ -84,21 +88,41 @@ export function PreviewPanel({
         />
       </div>
 
+      {versions.length > 1 && (
+        <Strip title="Versions">
+          {versions.map((version, i) => (
+            <li key={version.id} className="flex shrink-0 flex-col items-center gap-1">
+              <AdTile
+                ad={version}
+                label={labelFor(version.id)}
+                selected={version.id === ad?.id}
+                onSelect={() => onSelect(version.id)}
+                sizes="96px"
+                className="size-18 xl:size-20"
+              />
+              <span className="font-display text-xs text-ink-muted">
+                V{i + 1} · {MADE_BY[version.action]}
+              </span>
+            </li>
+          ))}
+        </Strip>
+      )}
+
       {siblings.length > 1 && (
-        <ul className="flex shrink-0 justify-center gap-3" aria-label="Variations">
+        <Strip title="Variations">
           {siblings.map((sibling) => (
-            <li key={sibling.id}>
+            <li key={sibling.id} className="shrink-0">
               <AdTile
                 ad={sibling}
                 label={labelFor(sibling.id)}
                 selected={sibling.id === ad?.id}
                 onSelect={() => onSelect(sibling.id)}
-                sizes="112px"
-                className="size-20 md:size-24 xl:size-28"
+                sizes="96px"
+                className="size-18 xl:size-20"
               />
             </li>
           ))}
-        </ul>
+        </Strip>
       )}
 
       <div id={RESIZE_OPTIONS_ID} hidden={!resizeOpen} className="shrink-0">
@@ -144,5 +168,26 @@ export function PreviewPanel({
         )}
       </div>
     </StudioPanel>
+  );
+}
+
+/** What made each version, under its thumbnail. */
+const MADE_BY: Record<AdAction, string> = {
+  generate: "Original",
+  edit: "Edit",
+  background: "Background",
+  remove: "Remove",
+};
+
+/** A titled row of thumbnails that scrolls sideways when it outgrows the panel. */
+function Strip({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="shrink-0 space-y-2">
+      <p className="text-center font-display text-xs font-semibold uppercase tracking-label text-ink-muted">{title}</p>
+      {/* 6 px of padding: the selected tile's ring and offset (5 px) would be clipped by the scroller. */}
+      <ul className={cx("-m-1.5 flex justify-center-safe gap-3 overflow-x-auto p-1.5", thinScrollbar)} aria-label={title}>
+        {children}
+      </ul>
+    </div>
   );
 }

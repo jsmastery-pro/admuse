@@ -1,14 +1,15 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
-import { Crop, Pencil, Plus, RotateCcw, Sparkles, Zap } from "lucide-react";
+import { Crop, Eraser, Pencil, Plus, RotateCcw, Sparkles, Wallpaper, Zap, type LucideIcon } from "lucide-react";
 import { Button, buttonStyles } from "@/components/ui/button";
 import { thinScrollbar } from "@/components/ui/styles";
 import { ImageTile } from "@/components/ui/image-tile";
 import { Tag } from "@/components/ui/tag";
+import { editAd, selectAd } from "@/app/(app)/(studio)/actions";
 import type { Ad, AdFormat, AssistantMessage, Chat, Message, Usage } from "@/lib/data/types";
-import { checkPrompt } from "@/lib/validation";
+import { checkPrompt, PROMPT_MAX } from "@/lib/validation";
 import { AdTile } from "./ad-tile";
 import { Composer, NOT_CONNECTED } from "./composer";
 import { MessageBubble } from "./message-bubble";
@@ -18,6 +19,21 @@ import { StudioPanel } from "./studio-panel";
 import { useAdUpdates } from "./use-ad-updates";
 
 type ChatStudioProps = { chat: Chat; usage: Usage };
+
+/** What the composer sends: a new ad, or one of the edit pills on the selected version (plan 09). */
+type Mode = "generate" | "edit" | "background" | "remove";
+type EditMode = Exclude<Mode, "generate">;
+
+const MODES: Record<EditMode, { pill: string; icon: LucideIcon; submit: string; placeholder: (name: string) => string }> = {
+  edit: { pill: "Edit", icon: Pencil, submit: "Apply edit", placeholder: (name) => `Describe your edit to ${name}…` },
+  background: {
+    pill: "Background",
+    icon: Wallpaper,
+    submit: "Replace background",
+    placeholder: () => "Describe the new background, or leave it empty…",
+  },
+  remove: { pill: "Remove", icon: Eraser, submit: "Remove it", placeholder: (name) => `What should we remove from ${name}?` },
+};
 
 /** The ad the preview opens on: the chat's saved selection, else its latest finished ad. */
 function initialSelection(chat: Chat): string | null {
@@ -34,15 +50,19 @@ export function ChatStudio({ chat, usage }: ChatStudioProps) {
     () => chat.messages.filter((message): message is AssistantMessage => message.role === "assistant"),
     [chat],
   );
-  // With nothing picked yet, the first ad to finish fills the preview (the server does the same).
-  const liveReplies = useAdUpdates(replies, (adId) => setSelectedId((current) => current ?? adId));
+  // A finished ad opens in the preview when nothing is picked yet, or when the preview still
+  // shows the version it was made from (the server's auto-select does the same).
+  const liveReplies = useAdUpdates(replies, (ad) =>
+    setSelectedId((current) => (current === null || current === ad.parentId ? ad.id : current)),
+  );
   const messages = useMemo<Message[]>(() => {
     const byId = new Map(liveReplies.map((reply) => [reply.id, reply]));
     return chat.messages.map((message) => (message.role === "assistant" ? (byId.get(message.id) ?? message) : message));
   }, [chat, liveReplies]);
 
-  // Number every ad in the chat once: "Ad 1", "Ad 2", …, and remember who its siblings are.
-  const { allAds, labelFor, siblingsOf } = useMemo(() => {
+  // Name every ad once. Originals are "Ad 1", "Ad 2", …; an ad with edits is a family, and each
+  // member is "Ad 1 · V2", numbered oldest first. Versions are derived from parentId, never stored.
+  const { allAds, labelFor, siblingsOf, familyOf } = useMemo(() => {
     const list: Ad[] = [];
     const groups = new Map<string, Ad[]>();
     for (const message of messages) {
@@ -52,10 +72,39 @@ export function ChatStudio({ chat, usage }: ChatStudioProps) {
         groups.set(ad.id, message.ads);
       }
     }
-    const numbers = new Map(list.map((ad, i) => [ad.id, i + 1]));
+    const byId = new Map(list.map((ad) => [ad.id, ad]));
+    const rootOf = (ad: Ad): Ad => {
+      let current = ad;
+      for (let hops = 0; current.parentId && byId.has(current.parentId) && hops < list.length; hops++) {
+        current = byId.get(current.parentId)!;
+      }
+      return current;
+    };
+    // A failed edit made no image, so it isn't a version: it stays out of the family.
+    const isFailedEdit = (ad: Ad) => ad.status === "failed" && ad.parentId !== null;
+    const families = new Map<string, Ad[]>();
+    for (const ad of list) {
+      if (isFailedEdit(ad)) continue;
+      const root = rootOf(ad).id;
+      families.set(root, [...(families.get(root) ?? []), ad]);
+    }
+    const roots = list.filter((ad) => rootOf(ad).id === ad.id);
+    const numbers = new Map(roots.map((ad, i) => [ad.id, i + 1]));
+    const familyOf = (id: string) => {
+      const ad = byId.get(id);
+      return ad ? (families.get(rootOf(ad).id) ?? [ad]) : [];
+    };
     return {
       allAds: list,
-      labelFor: (id: string) => `Ad ${numbers.get(id) ?? "?"}`,
+      familyOf,
+      labelFor: (id: string) => {
+        const ad = byId.get(id);
+        if (!ad) return "Ad ?";
+        const name = `Ad ${numbers.get(rootOf(ad).id) ?? "?"}`;
+        if (isFailedEdit(ad)) return `${name} · failed edit`;
+        const family = familyOf(id);
+        return family.length > 1 ? `${name} · V${family.indexOf(ad) + 1}` : name;
+      },
       siblingsOf: (id: string) => groups.get(id) ?? [],
     };
   }, [messages]);
@@ -63,32 +112,37 @@ export function ChatStudio({ chat, usage }: ChatStudioProps) {
   const finished = allAds.filter((ad) => ad.status === "succeeded");
   const [format, setFormat] = useState<AdFormat>("4:5");
   const [resizeOpen, setResizeOpen] = useState(false);
-  const [mode, setMode] = useState<"generate" | "edit">("generate");
+  const [mode, setMode] = useState<Mode>("generate");
   const [prompt, setPrompt] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [sending, startSending] = useTransition();
+  // One key per press of the action button, kept until the server answers, so a retry after a
+  // lost answer is the same press (invariant 3) and a new press gets a new key.
+  const pressKey = useRef<string | null>(null);
 
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLOListElement>(null);
 
-  // Open a chat at its latest message.
+  // Open a chat at its latest message, and follow new ones (an edit adds a request and a reply).
+  const messageCount = messages.length;
   useEffect(() => {
     const list = listRef.current;
     if (list) list.scrollTop = list.scrollHeight;
-  }, []);
+  }, [messageCount]);
 
   const selected = finished.find((ad) => ad.id === selectedId) ?? null;
   const lastAssistant = [...messages].reverse().find((m) => m.role === "assistant");
   // A chat saved before generating exists (plan 06) has prompts but no replies yet.
   const emptyText =
     lastAssistant?.role === "assistant"
-      ? statusLine(lastAssistant.ads)
+      ? statusLine(lastAssistant.ads, lastAssistant.action)
       : messages.length > 0
         ? `Saved. ${NOT_CONNECTED}`
         : "Nothing to preview yet.";
 
   const left = Math.max(0, usage.limit - usage.used);
-  const cost = mode === "edit" ? 1 : usage.maxVariations;
+  const cost = mode === "generate" ? usage.maxVariations : 1;
   const canAfford = left >= cost;
 
   function showPreview() {
@@ -102,11 +156,14 @@ export function ChatStudio({ chat, usage }: ChatStudioProps) {
   function select(id: string, fromConversation = false) {
     setSelectedId(id);
     if (fromConversation) showPreview();
+    // Remember it, so a reload opens the same version. Free; if it fails, the local pick stays.
+    selectAd({ chatId: chat.id, adId: id }).catch(() => {});
   }
 
-  function startEdit() {
+  function toggleMode(next: EditMode) {
     if (!selected) return;
-    setMode((current) => (current === "edit" ? "generate" : "edit"));
+    setMode((current) => (current === next ? "generate" : next));
+    setError(null);
     setNotice(null);
     inputRef.current?.focus();
   }
@@ -117,10 +174,44 @@ export function ChatStudio({ chat, usage }: ChatStudioProps) {
   }
 
   function submit() {
-    const problem = checkPrompt(prompt);
+    if (mode === "generate") {
+      const problem = checkPrompt(prompt);
+      setError(problem);
+      setNotice(problem ? null : NOT_CONNECTED);
+      return;
+    }
+    if (!selected) return setError("Pick a finished ad first.");
+    // Background may be empty (Cloudinary picks one); Edit and Remove need words.
+    let problem: string | null;
+    if (mode === "background") problem = prompt.trim().length > PROMPT_MAX ? `Keep it to ${PROMPT_MAX} characters or fewer.` : null;
+    else if (!prompt.trim()) problem = mode === "remove" ? "Say what to remove." : "Describe the edit first.";
+    else problem = checkPrompt(prompt);
     setError(problem);
-    setNotice(problem ? null : NOT_CONNECTED);
+    setNotice(null);
+    if (problem) return;
+
+    pressKey.current ??= crypto.randomUUID();
+    const input = { chatId: chat.id, adId: selected.id, action: mode, text: prompt, idempotencyKey: pressKey.current };
+    startSending(async () => {
+      try {
+        const result = await editAd(input);
+        if ("error" in result) {
+          setError(result.error);
+          pressKey.current = null; // refused: nothing was saved, so the next press is new
+          return;
+        }
+        pressKey.current = null;
+        setPrompt("");
+        setMode("generate");
+      } catch {
+        // The answer was lost; the key stays, so pressing again can't save it twice.
+        setError("We couldn't reach AdMuse. Try again.");
+      }
+    });
   }
+
+  const modeInfo = mode === "generate" ? null : MODES[mode];
+  const selectedName = selected ? labelFor(selected.id) : "";
 
   return (
     <div className="grid gap-4 md:grid-cols-2 xl:min-h-0 xl:grid-cols-[1fr_30rem] xl:grid-rows-[minmax(0,1fr)]">
@@ -179,7 +270,7 @@ export function ChatStudio({ chat, usage }: ChatStudioProps) {
                   </>
                 }
               >
-                <p>{statusLine(message.ads)}</p>
+                <p>{statusLine(message.ads, message.action)}</p>
               </MessageBubble>
             ),
           )}
@@ -190,21 +281,29 @@ export function ChatStudio({ chat, usage }: ChatStudioProps) {
           onPromptChange={setPrompt}
           error={error}
           inputRef={inputRef}
-          icon={mode === "edit" ? Pencil : Sparkles}
-          placeholder={
-            mode === "edit" && selected ? `Describe your edit to ${labelFor(selected.id)}…` : "Describe your next ad…"
-          }
-          disabled={!canAfford}
+          icon={modeInfo?.icon ?? Sparkles}
+          placeholder={modeInfo && selected ? modeInfo.placeholder(selectedName) : "Describe your next ad…"}
+          disabled={!canAfford || sending}
           onSubmit={submit}
           notice={notice}
         >
           <div className="flex flex-wrap gap-2">
-            <Button type="submit" size="sm" variant="action" icon={Sparkles} disabled={!canAfford}>
-              {mode === "edit" ? "Apply edit" : "Generate"}
+            <Button type="submit" size="sm" variant="action" icon={modeInfo?.icon ?? Sparkles} disabled={!canAfford || sending}>
+              {sending ? "Sending…" : (modeInfo?.submit ?? "Generate")}
             </Button>
-            <Button size="sm" icon={Pencil} onClick={startEdit} disabled={!selected} aria-pressed={mode === "edit"} className="aria-pressed:bg-mint">
-              Edit
-            </Button>
+            {(Object.keys(MODES) as EditMode[]).map((key) => (
+              <Button
+                key={key}
+                size="sm"
+                icon={MODES[key].icon}
+                onClick={() => toggleMode(key)}
+                disabled={!selected || sending}
+                aria-pressed={mode === key}
+                className="aria-pressed:bg-mint"
+              >
+                {MODES[key].pill}
+              </Button>
+            ))}
             <Button
               size="sm"
               icon={Crop}
@@ -231,13 +330,14 @@ export function ChatStudio({ chat, usage }: ChatStudioProps) {
       <PreviewPanel
         ad={selected}
         siblings={selected ? siblingsOf(selected.id) : []}
+        versions={selected ? familyOf(selected.id) : []}
         labelFor={labelFor}
         onSelect={(id) => select(id)}
         format={format}
         onFormatChange={setFormat}
         resizeOpen={resizeOpen}
         onToggleResize={() => toggleResize()}
-        onEdit={startEdit}
+        onEdit={() => toggleMode("edit")}
         emptyText={emptyText}
       />
     </div>

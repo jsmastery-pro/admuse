@@ -204,7 +204,7 @@ They press the yellow action button. The request appears in the conversation, ta
   (check: `npm run check:db`)
 - [x] 4. `lib/jobs/run.ts`: branch on `action`, add the effect loop. `scripts/check-provider.ts` gains free refusal cases: an effect on a missing public id → `failed`, no file, nothing billed. (check: `npm run check:provider` refusal part)
 - [x] 5. `editAd` and `selectAd` server actions with `after(runJobs)`; the poll route returns `parentId` and `action`. (check: `npm run check:auth` counts 4 actions and 1 route)
-- [ ] 6. UI:
+- [x] 6. UI:
   - `chat-studio.tsx`: composer modes; submit calls `editAd`; switch to the new version on success; `selectAd` on click.
   - `preview-panel.tsx`: the Versions and Variations strips.
   - `status-line.ts`: the action copy.

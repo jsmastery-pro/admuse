@@ -49,11 +49,12 @@ async function fetchAds(messageId: string): Promise<Answer> {
  * a reload shows the same states.
  *
  * When the last ad lands, refresh the page's server data once (the selection, and the
- * usage pill once lesson 10 charges). `onSucceeded` hears about each newly finished ad.
+ * usage pill once lesson 10 charges). `onSucceeded` hears about each newly finished ad
+ * (with its `parentId`, so the studio can switch from a version to its new edit).
  */
 export function useAdUpdates(
   replies: AssistantMessage[],
-  onSucceeded: (adId: string) => void,
+  onSucceeded: (ad: Ad) => void,
 ): AssistantMessage[] {
   const router = useRouter();
   const [updates, setUpdates] = useState<Record<string, Ad[]>>({});
@@ -96,7 +97,7 @@ export function useAdUpdates(
       if (Object.keys(next).length > 0) setUpdates((current) => ({ ...current, ...next }));
       if (lost.length > 0) setGone((current) => new Set([...current, ...lost]));
       for (const ad of Object.values(next).flat()) {
-        if (ad.status === "succeeded" && before.get(ad.id) !== "succeeded") onSucceededRef.current(ad.id);
+        if (ad.status === "succeeded" && before.get(ad.id) !== "succeeded") onSucceededRef.current(ad);
       }
       setTick((n) => n + 1); // ask again in 2 s, even if nothing changed
     }, POLL_MS);
