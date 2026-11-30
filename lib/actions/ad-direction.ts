@@ -182,3 +182,74 @@ export function adPrompt(userWords: string, direction: Direction): string {
   if (prompt.length > SENT_PROMPT_MAX) throw new Error(`prompt is over ${SENT_PROMPT_MAX} characters`);
   return prompt;
 }
+
+/* Edits (plan 09): the requests for Edit, Background and Remove. Same rule as above:
+   a frame or format, once used, is never edited; a change gets a new version. */
+
+/**
+ * Edit's frame, version 1 (`image_to_image`, with the version being edited as [1]).
+ * Plan 08's lesson: describe the clean image we want; never say "keep", "label" or "text",
+ * which the model has drawn.
+ */
+const EDIT_FRAME_V1 = (change: string) =>
+  [
+    "Edit of the advertising photograph in [1].",
+    `Change: ${change}.`,
+    "Change only what is asked; the product, its shape, colours and markings, the scene, lighting, camera and framing stay exactly as they are in [1].",
+    "The image is clean: no writing, lettering, captions, logos, badges or watermarks are added anywhere.",
+  ].join("\n");
+
+/** The full prompt for one Edit. Saved on the job, sent unchanged. */
+export function editPrompt(userWords: string): string {
+  const change = cleanBrief(userWords);
+  if (!change) throw new Error("the edit is empty");
+  const prompt = EDIT_FRAME_V1(change);
+  if (prompt.length > SENT_PROMPT_MAX) throw new Error(`prompt is over ${SENT_PROMPT_MAX} characters`);
+  return prompt;
+}
+
+/** Longest prompt we put in an effect URL. */
+export const EFFECT_WORDS_MAX = 200;
+
+/**
+ * The user's words, made safe inside a transformation: letters, digits, spaces, `'`, `.`
+ * and `-` only. `,` `;` `:` `/` `_` `(` `)` `%` and the rest are separators in Cloudinary's
+ * URL syntax, so they become spaces. Cut at a word boundary within 200 characters.
+ * Empty means "no prompt" (Background) or "refuse" (Remove).
+ */
+export function effectWords(userWords: string): string {
+  const words = cleanBrief(userWords)
+    .replace(/[^\p{L}\p{N} '.-]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^[.'-]+|[.'-]+$/g, "");
+  if (words.length <= EFFECT_WORDS_MAX) return words;
+  const cut = words.slice(0, EFFECT_WORDS_MAX + 1);
+  const space = cut.lastIndexOf(" ");
+  return (space > 0 ? cut.slice(0, space) : words.slice(0, EFFECT_WORDS_MAX)).trim();
+}
+
+/**
+ * Background's seed, from the browser's key for that press: the same press (a retry, a
+ * double click) gives the same URL, so Cloudinary serves what it already made; a new
+ * press gives a new background. 1 to 999 999.
+ */
+export function seedFor(idempotencyKey: string): number {
+  const hex = idempotencyKey.replace(/[^0-9a-f]/gi, "").slice(-12);
+  if (hex.length < 6) throw new Error("the key has too few hex digits");
+  return (Number.parseInt(hex, 16) % 999_999) + 1;
+}
+
+/** Background, version 1: `gen_background_replace`, with a prompt only if the user wrote one. */
+export function backgroundEffect(userWords: string, seed: number): string {
+  if (!Number.isInteger(seed) || seed < 1) throw new Error("seed must be a positive integer");
+  const words = effectWords(userWords);
+  return words ? `gen_background_replace:prompt_${words};seed_${seed}` : `gen_background_replace:seed_${seed}`;
+}
+
+/** Remove, version 1: `gen_remove` of what the user named, and its shadow. */
+export function removeEffect(userWords: string): string {
+  const words = effectWords(userWords);
+  if (!words) throw new Error("say what to remove");
+  return `gen_remove:prompt_${words};remove-shadow_true`;
+}
