@@ -1,6 +1,7 @@
 /**
  * Cloudinary's generative effects as jobs (plan 09): Background (`e_gen_background_replace`)
- * and Remove (`e_gen_remove`). Jobs (`lib/jobs/run.ts`) call only these functions.
+ * and Remove (`e_gen_remove`), and the 16:9 fill (`b_gen_fill`, plan 10). Jobs
+ * (`lib/jobs/run.ts`) call only these functions.
  *
  * These effects have no task API: an effect is made the first time its URL is requested,
  * and Cloudinary answers 423 until it is ready. So a job:
@@ -15,6 +16,7 @@
  * `f_auto` would make one AI derivation per browser format, each billed (AGENTS.md).
  */
 import { z } from "zod";
+import { isFillRequest } from "@/lib/actions/ad-direction";
 import { describe, sdk, withTimeout } from "./client";
 import { RESULTS_PRESET } from "./generation";
 
@@ -31,7 +33,9 @@ const Effect = z
   .regex(/^gen_(background_replace|remove)(:[\p{L}\p{N} '.\-_;:]+)?$/u);
 
 /**
- * The signed URL of one effect on one stored image. A local hash, no network call.
+ * The signed URL of one saved request on one stored image: an effect (`gen_remove:…`,
+ * sent as `e_gen_remove:…`) or a fill (`b_gen_fill,c_pad,…`, sent as it is; only the
+ * exact strings in `FILLS`). A local hash, no network call.
  * Strict transformations serve it only because it is signed.
  *
  * `raw_transformation`, not `transformation: [{ effect }]`: Cloudinary checks the
@@ -45,7 +49,7 @@ export function effectUrl(sourcePublicId: string, effect: string): string {
     type: "authenticated",
     sign_url: true,
     secure: true,
-    raw_transformation: `e_${Effect.parse(effect)}`,
+    raw_transformation: isFillRequest(effect) ? effect : `e_${Effect.parse(effect)}`,
     format: "png",
   });
 }

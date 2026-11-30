@@ -13,6 +13,10 @@
  *   2'. With `--edit` instead (plan 09): one real Edit. A product photo is uploaded and
  *      recorded as a finished ad, then the real `queueEdit` and `runJob` edit it.
  *      Expect: succeeded, a task id, a private result whose parent is that ad. Spends 1 generation.
+ *   2''. With `--fill` instead (plan 10): one real 16:9 fill of a finished ad, through the real
+ *      `queueFill` and `runJob`. Expect: succeeded, a private 1920×1080 child of the ad at
+ *      `generations/<id>`, its signed 16:9 rendition (with a headline) loads, and pressing
+ *      again reuses it. Spends one `b_gen_fill` (about 50 transformations), no generation.
  *
  * The runner logs the model Cloudinary picked and the credits it reported.
  * Everything made in Cloudinary and in Postgres is deleted at the end.
@@ -23,7 +27,9 @@ import { createInterface } from "node:readline/promises";
 import { adPrompt, directionFor } from "@/lib/actions/ad-direction";
 import { credentials, describe, sdk, withTimeout } from "@/lib/cloudinary/client";
 import { finalizeResult, resultPublicId } from "@/lib/cloudinary/generation";
-import { queueEdit } from "@/lib/data/edits";
+import { queueEdit, saveHeadline } from "@/lib/data/edits";
+import { queueFill } from "@/lib/data/renditions";
+import { getChat } from "@/lib/data/chats";
 import { claim, complete } from "@/lib/jobs/transitions";
 import { signedRenditionUrl } from "@/lib/cloudinary/urls";
 import { monthOf } from "@/lib/data/usage";
@@ -252,13 +258,86 @@ async function realEdit(userId: string, cleanup: string[]) {
   report(signed.status === 200, "The signed 4:5 rendition of the edit loads", `HTTP ${signed.status}`);
 }
 
+/** Plan 10: one real 16:9 fill of a finished ad, through the app's own queue and runner. */
+async function realFill(userId: string, cleanup: string[]) {
+  console.log("\n2 · One real 16:9 fill");
+  const adId = `checks/provider/${randomUUID()}`;
+  const uploaded = (await withTimeout(
+    sdk().uploader.upload(PRODUCT_URL, { public_id: adId, type: "authenticated", overwrite: false, resource_type: "image" }),
+    TIMEOUT_MS,
+    "upload check ad",
+  )) as unknown as { asset_id: string; width: number; height: number; bytes: number };
+  cleanup.push(adId);
+
+  const source = await queueJob(userId, { publicId: `checks/provider/${randomUUID()}`, assetId: randomBytes(16).toString("hex"), width: 10, height: 10, bytes: 100 });
+  await claim(userId, source.id);
+  await complete(userId, source.id, {
+    publicId: adId,
+    cloudinaryAssetId: uploaded.asset_id,
+    format: "jpg",
+    bytes: uploaded.bytes,
+    width: uploaded.width,
+    height: uploaded.height,
+  });
+  const sourceAsset = await prisma.asset.findUniqueOrThrow({ where: { generationId: source.id } });
+  await saveHeadline(userId, source.chatId, source.id, "Cold brew, reimagined");
+
+  const queued = await queueFill(userId, { chatId: source.chatId, adId: source.id, idempotencyKey: randomUUID() });
+  if (!queued.ok) return report(false, "Queue the fill", queued.reason);
+  cleanup.push(resultPublicId(queued.jobId));
+
+  const began = Date.now();
+  await runJob(userId, queued.jobId);
+  const after = await prisma.generation.findUniqueOrThrow({ where: { id: queued.jobId }, include: { result: true } });
+  report(
+    after.status === "succeeded" && after.result !== null,
+    "The fill ran check (423 → 200) → store → complete",
+    `${after.status} in ${Math.round((Date.now() - began) / 1000)} s${after.error ? `, "${after.error}"` : ""}`,
+  );
+  if (!after.result) return;
+  report(
+    after.result.parentId === sourceAsset.id && after.result.publicId === resultPublicId(queued.jobId) && after.result.width === 1920 && after.result.height === 1080,
+    "The fill is a 1920×1080 child Asset of the ad, at generations/<id>",
+    `${after.result.width}×${after.result.height} ${after.result.format}`,
+  );
+  const stored = (await withTimeout(
+    sdk().api.resource(after.result.publicId, { type: "authenticated" }),
+    TIMEOUT_MS,
+    "read fill",
+  )) as { type: string };
+  report(stored.type === "authenticated", "Cloudinary holds the fill as a private image", `type ${stored.type}`);
+
+  const chat = await getChat(userId, source.chatId);
+  const ad = chat?.messages.flatMap((m) => (m.role === "assistant" ? m.ads : [])).find((a) => a.id === source.id);
+  const wide = ad?.formats?.["16:9"];
+  const view = wide ? await fetch(wide.url, { signal: AbortSignal.timeout(60_000) }) : null;
+  report(
+    view?.status === 200 && (wide?.url.includes(`/generations/${queued.jobId}`) ?? false) && !(wide?.url.includes("gen_fill") ?? true),
+    "The ad's 16:9 is a signed crop of the stored fill, with its headline",
+    `HTTP ${view?.status}, ${view?.headers.get("content-type")}`,
+  );
+  if (view?.ok && process.argv.includes("--save")) {
+    const { writeFile } = await import("node:fs/promises");
+    const file = process.argv[process.argv.indexOf("--save") + 1];
+    await writeFile(file, Buffer.from(await view.arrayBuffer()));
+    console.log(`  saved ${file}`);
+  }
+
+  const again = await queueFill(userId, { chatId: source.chatId, adId: source.id, idempotencyKey: randomUUID() });
+  const count = await prisma.generation.count({ where: { userId, action: "fill" } });
+  report(again.ok && again.repeat && again.jobId === queued.jobId && count === 1, "Extending again reuses it: one fill, nothing re-run", `${count} fill job(s)`);
+}
+
 async function main() {
   const userId = `check_provider_${randomUUID().slice(0, 8)}`;
   const cleanup: string[] = [];
   try {
     await refusedStart(userId);
     await refusedEffects(userId);
-    if (process.argv.includes("--edit")) {
+    if (process.argv.includes("--fill")) {
+      if (await ask("\n2 · Spend one real 16:9 generative fill (about 50 transformations)?")) await realFill(userId, cleanup);
+      else console.log("Skipped the real fill.");
+    } else if (process.argv.includes("--edit")) {
       if (await ask("\n2 · Spend 1 real Image Generation run on an Edit?")) await realEdit(userId, cleanup);
       else console.log("Skipped the real edit.");
     } else if (await ask()) {

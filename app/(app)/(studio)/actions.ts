@@ -15,6 +15,7 @@ import { requireUserId } from "@/lib/auth";
 import { confirmUpload, signUpload, type SignedUpload } from "@/lib/cloudinary/uploads";
 import { createChatWithPhoto } from "@/lib/data/chats";
 import { queueEdit, saveHeadline, selectAd as saveSelection } from "@/lib/data/edits";
+import { queueFill } from "@/lib/data/renditions";
 import { EDIT_ACTIONS, hasUsableWords } from "@/lib/actions/edit";
 import { FREE_PLAN_PLACEHOLDER } from "@/lib/data/usage";
 import { runJobs } from "@/lib/jobs/run";
@@ -156,6 +157,33 @@ export async function setHeadline(input: z.input<typeof HeadlineInput>): Promise
   const saved = await saveHeadline(userId, chatId, adId, headline || null);
   if (!saved.ok) return { error: HEADLINE_PROBLEMS[saved.reason] };
   // The page re-renders with URLs signed for the new words.
+  refresh();
+  return { ok: true };
+}
+
+const ExtendAdInput = z.object({ chatId: z.uuid(), adId: z.uuid(), idempotencyKey: z.uuid() });
+
+const FILL_PROBLEMS = {
+  not_found: "That ad isn't available. Pick another one.",
+  sample: "Sample ads can't be extended.",
+  account_deleted: "This account is being deleted.",
+} as const;
+
+/**
+ * Extend to 16:9 (plan 10): queue this version's one generative fill [database], then run it
+ * in `after()` [network, once the response is sent]. A repeat press, or a version that
+ * already has a fill, writes nothing and gets that fill (re-kicked if it is still queued).
+ */
+export async function extendAd(input: z.input<typeof ExtendAdInput>): Promise<{ ok: true } | { error: string }> {
+  const userId = await requireUserId();
+  const parsed = ExtendAdInput.safeParse(input);
+  if (!parsed.success) return { error: "Pick a finished ad first." };
+
+  const saved = await queueFill(userId, parsed.data);
+  if (!saved.ok) return { error: FILL_PROBLEMS[saved.reason] };
+
+  if (saved.status === "queued") after(() => runJobs(userId, [saved.jobId]));
+  // The page re-renders with the fill's status, and the studio polls until it lands.
   refresh();
   return { ok: true };
 }

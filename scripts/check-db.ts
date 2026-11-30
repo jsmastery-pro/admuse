@@ -17,8 +17,9 @@ import { prisma } from "@/lib/prisma";
 import { createChatWithPhoto, getChat, getMessageAds, listChats } from "@/lib/data/chats";
 import { claim, complete, fail, saveTask } from "@/lib/jobs/transitions";
 import { runJob } from "@/lib/jobs/run";
-import { adPrompt, directionFor, editPrompt, seedFor, SENT_PROMPT_MAX } from "@/lib/actions/ad-direction";
-import { queueEdit, selectAd } from "@/lib/data/edits";
+import { adPrompt, directionFor, editPrompt, fillRequest, seedFor, SENT_PROMPT_MAX } from "@/lib/actions/ad-direction";
+import { queueEdit, saveHeadline, selectAd } from "@/lib/data/edits";
+import { queueFill } from "@/lib/data/renditions";
 
 type Tx = Prisma.TransactionClient;
 
@@ -722,6 +723,142 @@ async function edits() {
   }
 }
 
+/**
+ * Plan 10: headlines are one column, and a version gets one 16:9 fill however many times
+ * (or however fast) it is asked for. No Cloudinary call: jobs are moved by hand.
+ */
+async function fills() {
+  console.log("\nHeadlines and the 16:9 fill (plan 10):");
+  const user = `check_fills_${randomUUID()}`;
+  const other = `check_fills_${randomUUID()}`;
+  const photo = (owner: string) => {
+    const id = randomUUID();
+    return { publicId: `users/${owner}/uploads/${id}`, cloudinaryAssetId: `check-${id}`, format: "jpg" as const, bytes: 1000, width: 100, height: 100 };
+  };
+  const stored = (jobId: string, width = 1536, height = 2048) => ({
+    publicId: `generations/${jobId}`,
+    cloudinaryAssetId: `check-${randomUUID()}`,
+    format: "png",
+    bytes: 2000,
+    width,
+    height,
+  });
+  const fillsOf = (sourceAssetId: string) =>
+    prisma.generation.findMany({ where: { userId: user, action: "fill", sourceAssetId }, orderBy: { createdAt: "asc" } });
+  const adsOf = async (chatId: string) => {
+    const read = await getChat(user, chatId);
+    return read?.messages.flatMap((m) => (m.role === "assistant" ? m.ads : [])) ?? [];
+  };
+
+  try {
+    const chat = await createChatWithPhoto(user, { photo: photo(user), prompt: "Cold brew on marble", variations: 2, idempotencyKey: randomUUID() });
+    if (!chat.ok) throw new Error("createChatWithPhoto failed");
+    const [ad1, ad2] = chat.jobIds;
+    await claim(user, ad1);
+    await complete(user, ad1, stored(ad1));
+    await claim(user, ad2);
+    await complete(user, ad2, stored(ad2));
+    const v1 = await prisma.asset.findUniqueOrThrow({ where: { generationId: ad1 } });
+    await selectAd(user, chat.chatId, ad1);
+
+    // Headline: one column, set, read back as a text layer, cleared; nobody else's.
+    const set = await saveHeadline(user, chat.chatId, ad1, "Cold brew, reimagined");
+    const theirs = await saveHeadline(other, chat.chatId, ad1, "Stolen");
+    const withHeadline = (await adsOf(chat.chatId)).find((ad) => ad.id === ad1);
+    const assets = await prisma.asset.count({ where: { userId: user } });
+    report(
+      set.ok && !theirs.ok && theirs.reason === "not_found" && withHeadline?.headline === "Cold brew, reimagined" &&
+        (withHeadline.formats?.["4:5"].url.includes("l_text:Chakra%20Petch@google") ?? false),
+      "A headline is one column, drawn as a text layer, and only by its owner",
+      `${assets} asset(s), 4:5 has a text layer: ${withHeadline?.formats?.["4:5"].url.includes("l_text:") ?? false}`,
+    );
+    report(
+      withHeadline?.formats?.["4:5"].url.includes("c_fill,g_auto,w_1080,h_1350/") === true &&
+        withHeadline.formats["4:5"].downloadUrl === `/api/ads/${ad1}/download?format=4x5` && withHeadline.formats["16:9"] === null && withHeadline.fill === null,
+      "4:5 is a smart crop, downloads go through the route, and 16:9 waits for a fill",
+      `16:9 ${withHeadline?.formats?.["16:9"] === null ? "null" : "present"}, fill ${withHeadline?.fill}`,
+    );
+
+    // Two presses at once (different keys): one fill.
+    const [first, second] = await Promise.all([
+      queueFill(user, { chatId: chat.chatId, adId: ad1, idempotencyKey: randomUUID() }),
+      queueFill(user, { chatId: chat.chatId, adId: ad1, idempotencyKey: randomUUID() }),
+    ]);
+    const afterRace = await fillsOf(v1.id);
+    report(
+      afterRace.length === 1 && first.ok && second.ok && first.jobId === second.jobId && [first.repeat, second.repeat].filter(Boolean).length === 1,
+      "Two Extend presses at once make one fill job (the partial unique index decides)",
+      `${afterRace.length} fill row(s)`,
+    );
+    const job = afterRace[0];
+    report(
+      job.messageId === null && job.prompt === fillRequest() && job.cost === 0 && job.direction === null && job.status === "queued",
+      "The fill has no message, saves fill-v1, costs 0 for now",
+      `prompt "${job.prompt}"`,
+    );
+
+    // The same press again: nothing new.
+    const repeat = await queueFill(user, { chatId: chat.chatId, adId: ad1, idempotencyKey: job.idempotencyKey });
+    report(repeat.ok && repeat.repeat && repeat.jobId === job.id && (await fillsOf(v1.id)).length === 1, "The same press again hands back the same job", "1 fill row");
+
+    // It succeeds: a child Asset of the version, not selected, not an ad.
+    await claim(user, job.id);
+    await complete(user, job.id, stored(job.id, 1920, 1080));
+    const fillAsset = await prisma.asset.findUniqueOrThrow({ where: { generationId: job.id } });
+    const selectedNow = (await prisma.chat.findUniqueOrThrow({ where: { id: chat.chatId } })).selectedAssetId;
+    const ads = await adsOf(chat.chatId);
+    const extended = ads.find((ad) => ad.id === ad1);
+    report(
+      fillAsset.parentId === v1.id && selectedNow === v1.id && !ads.some((ad) => ad.id === job.id) && ads.length === 2,
+      "The finished fill is a child Asset of the version, never selected, never listed as an ad",
+      `${ads.length} ads, selected = V1`,
+    );
+    report(
+      extended?.fill === "succeeded" && (extended.formats?.["16:9"]?.url.includes(`/generations/${job.id}`) ?? false) &&
+        (extended.formats?.["16:9"]?.url.includes("l_text:") ?? false) && !(extended.formats?.["16:9"]?.url.includes("gen_fill") ?? true),
+      "16:9 is now a crop of the stored fill, with the headline, and never asks for gen_fill again",
+      "16:9 url names generations/<fill id>",
+    );
+
+    // After success: another press, any key, gets the same finished fill.
+    const later = await queueFill(user, { chatId: chat.chatId, adId: ad1, idempotencyKey: randomUUID() });
+    report(later.ok && later.repeat && later.jobId === job.id && later.status === "succeeded" && (await fillsOf(v1.id)).length === 1, "A press after it finished reuses it: still one fill", `status ${later.ok ? later.status : "?"}`);
+
+    // A fill's id is not an ad: refused everywhere an ad id is taken.
+    const asAd = [
+      (await queueEdit(user, { chatId: chat.chatId, adId: job.id, action: "edit", text: "edit the fill", idempotencyKey: randomUUID() })).ok,
+      (await saveHeadline(user, chat.chatId, job.id, "on the fill")).ok,
+      (await queueFill(user, { chatId: chat.chatId, adId: job.id, idempotencyKey: randomUUID() })).ok,
+      await selectAd(user, chat.chatId, job.id),
+    ];
+    report(asAd.every((ok) => !ok), "A fill's id is refused by Edit, Headline, Extend and Select", JSON.stringify(asAd));
+
+    // Another user and a failed fill.
+    const stolen = await queueFill(other, { chatId: chat.chatId, adId: ad2, idempotencyKey: randomUUID() });
+    const v2 = await prisma.asset.findUniqueOrThrow({ where: { generationId: ad2 } });
+    const tryOne = await queueFill(user, { chatId: chat.chatId, adId: ad2, idempotencyKey: randomUUID() });
+    if (tryOne.ok) {
+      await claim(user, tryOne.jobId);
+      await fail(user, tryOne.jobId, "refused: check");
+    }
+    const failedRead = (await adsOf(chat.chatId)).find((ad) => ad.id === ad2);
+    const tryTwo = await queueFill(user, { chatId: chat.chatId, adId: ad2, idempotencyKey: randomUUID() });
+    const v2Fills = await fillsOf(v2.id);
+    report(
+      !stolen.ok && stolen.reason === "not_found" && failedRead?.fill === "failed" && tryTwo.ok && !tryTwo.repeat &&
+        v2Fills.map((f) => f.status).join(",") === "failed,queued",
+      "Another user can't extend it; a failed fill can be tried again",
+      v2Fills.map((f) => f.status).join(" → "),
+    );
+
+    const cleared = await saveHeadline(user, chat.chatId, ad1, null);
+    const plain = (await adsOf(chat.chatId)).find((ad) => ad.id === ad1);
+    report(cleared.ok && plain?.headline === null && !(plain.formats?.["4:5"].url.includes("l_text:") ?? true), "Clearing the headline removes the text layer", "headline null");
+  } finally {
+    await prisma.user.deleteMany({ where: { id: { in: [user, other] } } });
+  }
+}
+
 async function main() {
   await refusals();
   await cascade();
@@ -729,6 +866,7 @@ async function main() {
   await jobs();
   await prompts();
   await edits();
+  await fills();
   await ownership();
   console.log(failures === 0 ? "\nAll checks passed." : `\n${failures} check(s) failed.`);
   process.exitCode = failures === 0 ? 0 : 1;

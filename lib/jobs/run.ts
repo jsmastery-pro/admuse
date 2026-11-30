@@ -3,7 +3,7 @@
  * transaction that queued them has committed, so the browser already has its answer.
  *
  * Two engines (plan 09): Generate and Edit go through the Image Generation API (below);
- * Background and Remove are Cloudinary effects (`runEffect`, further down).
+ * Background, Remove and the 16:9 fill (plan 10) are Cloudinary effects (`runEffect`, further down).
  *
  * One job, step by step (transaction → network call → transaction, invariant 5):
  *   1. claim         queued → running (0 rows: someone else has it; stop)
@@ -20,6 +20,7 @@
  */
 import { prisma } from "@/lib/prisma";
 import { EDITS } from "@/lib/actions/edit";
+import { FILL_ENGINE } from "@/lib/actions/fill";
 import { checkEffect, effectUrl, storeEffect } from "@/lib/cloudinary/effects";
 import { checkTask, finalizeResult, resultPublicId, startGeneration } from "@/lib/cloudinary/generation";
 import type { GenerationAction } from "@/lib/generated/prisma/client";
@@ -146,8 +147,12 @@ async function run(userId: string, jobId: string, tag: string): Promise<void> {
   await fail(userId, jobId, reason);
 }
 
-/** Which engine runs a job: the pill table in `lib/actions/edit.ts`; Generate is Image Generation. */
+/**
+ * Which engine runs a job: the pill table in `lib/actions/edit.ts`, the 16:9 fill
+ * (`lib/actions/fill.ts`, plan 10); Generate is Image Generation.
+ */
 function engineFor(action: GenerationAction) {
+  if (action === "fill") return FILL_ENGINE;
   return action in EDITS ? EDITS[action as keyof typeof EDITS].engine : "image_to_image";
 }
 

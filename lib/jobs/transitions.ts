@@ -44,7 +44,8 @@ export async function saveTask(userId: string, jobId: string, taskId: string): P
  * running → succeeded, together with its result Asset (a CHECK can't look across tables,
  * so both are written in one transaction: a succeeded job always has its image).
  * The new ad is selected only if the chat shows nothing yet or still shows the image it
- * was made from, so a slow job never overrides the user's own pick.
+ * was made from, so a slow job never overrides the user's own pick. A job without a
+ * message (a 16:9 fill, plan 10) is a rendition of an ad, not a new ad: never selected.
  */
 export async function complete(userId: string, jobId: string, result: StoredResult): Promise<boolean> {
   return prisma.$transaction(async (tx) => {
@@ -56,7 +57,7 @@ export async function complete(userId: string, jobId: string, result: StoredResu
 
     const job = await tx.generation.findUniqueOrThrow({
       where: { id: jobId },
-      select: { chatId: true, sourceAssetId: true },
+      select: { chatId: true, sourceAssetId: true, messageId: true },
     });
     const asset = await tx.asset.create({
       data: {
@@ -74,6 +75,7 @@ export async function complete(userId: string, jobId: string, result: StoredResu
       },
       select: { id: true },
     });
+    if (job.messageId === null) return true;
     await tx.chat.updateMany({
       where: {
         id: job.chatId,

@@ -253,3 +253,28 @@ export function removeEffect(userWords: string): string {
   if (!words) throw new Error("say what to remove");
   return `gen_remove:prompt_${words};remove-shadow_true`;
 }
+
+/* 16:9 fill (plan 10): the request for a version's wide format. Same rule: never edit a
+   version once used; a change is `fill-v2`, and saved rows keep naming what they sent. */
+
+/**
+ * Every fill request ever used, by key. Version 1: pad the version to 1920×1080 and let
+ * `b_gen_fill` paint the sides (the version is scaled to 1080 px high and centred). No
+ * prompt, so the scene simply continues. A transformation, not an effect, so it is saved
+ * whole and put in the signed URL as it is.
+ */
+export const FILLS = {
+  "fill-v1": "b_gen_fill,c_pad,g_center,w_1920,h_1080",
+} as const;
+
+export const FILL_KEY = "fill-v1" satisfies keyof typeof FILLS;
+
+/** The request saved on a fill job (`Generation.prompt`) and sent unchanged by the runner. */
+export function fillRequest(): string {
+  return FILLS[FILL_KEY];
+}
+
+/** Is this saved text one of our fill requests? (The runner sends nothing else as a fill.) */
+export function isFillRequest(saved: string): boolean {
+  return (Object.values(FILLS) as string[]).includes(saved);
+}
