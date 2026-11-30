@@ -211,7 +211,7 @@ They press the yellow action button. The request appears in the conversation, ta
   - `use-ad-updates.ts`: the zod shape with `parentId` and `action`.
 
   (check: lint, typecheck; one real Edit, Background and Remove in the browser, each from a different version, one of them branching from V1.)
-- [ ] 7. Verification below; screenshots at 1440 px and 390 px.
+- [ ] 7. Verification below; screenshots at 1440 px and 390 px. *(Done except one real Edit: the Image Generation quota is used up, see Result.)*
 
 ## Files
 
@@ -263,6 +263,7 @@ They press the yellow action button. The request appears in the conversation, ta
 
 - **Generative background replace is Beta.** Its behaviour or syntax may change. The probe in step 1 checks today's behaviour before anything is built on it.
 - **Does a HEAD start the derivation, and does it answer `423` or hang?** Step 1 finds out; if HEAD doesn't trigger it, use GET. Either way a repeat doesn't re-bill.
+- **Remove can damage the product** when the named object is part of it ("the ribbon bow" also took the bottle's cap). Seen in the browser check.
 - **Remove with an object Cloudinary can't find** may return the image unchanged with `200` rather than an error. We would then store an identical "version". Step 1 checks it. If so, it stays a known limitation in v1, noted in the plan's Result; comparing pixels is out of scope.
 - **The NSFW check** can blur a result that looks fine (docs). That shows up as a bad version, not a failure.
 - **Two copies of each effect's pixels** (the derived image and the stored asset) cost Cloudinary storage. A later cleanup plan could delete the derived image with the Admin API.
@@ -270,8 +271,37 @@ They press the yellow action button. The request appears in the conversation, ta
 
 ## Result
 
-Filled at close-out.
+**Shipped:**
+- Edit, Background and Remove are composer modes on the selected version.
+- Each press saves a Message and one queued Generation with its exact request and the source ad's direction, then runs in `after()`.
+- Edit goes to `image_to_image`, the plan 07 path.
+- Background and Remove are signed effect URLs on the source. They are checked with HEAD until `200`, then uploaded to `generations/<id>` and read back by `finalizeResult`.
+- Every result is a new `Asset` whose `parentId` is the version it came from.
+- The preview has a **Versions** strip, V1… oldest first, built from `parentId`. Failed edits are left out because they made no image.
+- Clicking a version saves `Chat.selectedAssetId` (`selectAd`), so a reload reopens it and the next edit branches from it.
+- Cost is 0 until lesson 10.
+
+**Verified:**
+- `check:db`: 15 new cases, including a chain 4 deep, a branch from V1, earlier pixel rows unchanged, refusals, and the foreign key refusing another chat's image.
+- `check:provider`: the effect refusal cases, free.
+- `probe:effects`.
+- Browser: a real Background (33 s) and a real Remove (21 s). The chain V1 → V2 → V3 shows in the strip, and the selection survives a reload. Every image is a signed `authenticated` URL.
+- 1440 px and 390 px screenshots, `scrollWidth` 390.
+
+**Spent:** 2 Backgrounds and 2 Removes (budget 2 and 2), about 0.56 transformation credits. 0 Edits: both Edit starts were refused with `429 rate_limit_error MG_00602` because the account's Image Generation quota was used up (51 of 50 this month). A refused start begins nothing, so neither was billed, and the jobs failed with "you weren't charged", as designed.
+
+**Still open:** one real Edit once the Image Generation quota resets or is raised. That is the only part of this plan not yet seen succeeding on Cloudinary. Its code path is plan 07's unchanged runner, with a different saved prompt.
+
+**Differences from the plan, and why:**
+- **Signing.** Cloudinary checks a signed URL against the *decoded* transformation. The SDK's `{ effect }` turns spaces into `_`, and it signs a pre-encoded `%20` next to a `;` wrongly (401). `effectUrl` uses `raw_transformation` with plain words instead, and the saved effect strings are readable text.
+- **The seed comes from the press's idempotency key, not the job id.** The key exists before the insert, so the saved effect string is final when it is written.
+- **Labels.** Originals are "Ad N"; members of a family are "Ad N · Vk". Edits are no longer numbered as new ads.
+- **Failed edits stay out of the Versions strip.** Their tile reads "Ad N · failed edit".
+- **The strips got 6 px of padding**, so the selected ring isn't clipped by the horizontal scroller.
+- **Remove's quality.** `e_gen_remove` asked for "the ribbon bow" also took the bottle's cap and smeared its top. It suits objects in the scene, not parts of the product. Not a code issue; worth a hint in the placeholder later.
+
+**One prompt that would have done this in one pass:** *"Plan 09: Edit on image_to_image; Background and Remove as Cloudinary effects (e_gen_background_replace with a seed from the press key, e_gen_remove with remove-shadow) signed through raw_transformation with plain words, polled with HEAD until 200, then uploaded to generations/<id>. Each result is an Asset child of its source. Add a Versions strip from parentId (failed edits excluded) and a saved selection. Cost 0. Check the Image Generation quota before budgeting an Edit."*
 
 ## What we learned
 
-Filled at close-out.
+An edit that never changes an image turns "undo" and "branch" into nothing more than moving a pointer: every version is a row with a parent, and going back is one `UPDATE` of the chat's selection. Some paid calls have no task id at all, and the URL is the task: when the result is named by a deterministic, signed URL, asking again is a free read, so the job can retry safely without a ledger of starts. And a provider's quota is part of the system's state. The same refusal path that protects users from paying for a failure is what told us the account had run out.
