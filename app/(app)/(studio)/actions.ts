@@ -1,7 +1,8 @@
 "use server";
 
 /**
- * The new-chat server actions (plan 06). Server actions are public endpoints: each
+ * The studio's server actions: new chat (plan 06), edits and selection (plan 09).
+ * Server actions are public endpoints: each
  * one checks the user first, validates its input, then scopes everything by userId.
  * `npm run check:auth` proves the first part.
  */
@@ -12,6 +13,8 @@ import { z } from "zod";
 import { requireUserId } from "@/lib/auth";
 import { confirmUpload, signUpload, type SignedUpload } from "@/lib/cloudinary/uploads";
 import { createChatWithPhoto } from "@/lib/data/chats";
+import { queueEdit, selectAd as saveSelection } from "@/lib/data/edits";
+import { EDIT_ACTIONS, hasUsableWords } from "@/lib/actions/edit";
 import { FREE_PLAN_PLACEHOLDER } from "@/lib/data/usage";
 import { runJobs } from "@/lib/jobs/run";
 import { PROMPT_MAX } from "@/lib/validation";
@@ -73,4 +76,53 @@ export async function createChat(input: z.input<typeof CreateChatInput>): Promis
   // Refresh the layout's data (sidebar, usage pill) before leaving (AGENTS.md gotcha).
   refresh();
   redirect(`/c/${saved.chatId}`);
+}
+
+const EditAdInput = z
+  .object({
+    chatId: z.uuid(),
+    adId: z.uuid(),
+    action: z.enum(EDIT_ACTIONS),
+    text: z.string().trim().max(PROMPT_MAX),
+    idempotencyKey: z.uuid(),
+  })
+  // Edit and Remove need words that survive cleaning; Background may be empty.
+  .refine(({ action, text }) => hasUsableWords(action, text));
+
+const EDIT_PROBLEMS = {
+  invalid: "Describe the change first.",
+  not_found: "That ad isn't available. Pick another one.",
+  sample: "Sample ads can't be edited.",
+  account_deleted: "This account is being deleted.",
+} as const;
+
+/**
+ * Edit, Background or Remove on one finished version (plan 09): save the request and its
+ * queued job in one transaction [database], then run the job in `after()` [network, once
+ * the response is sent]. The result becomes a new version whose parent is this one.
+ * A repeat press (same key) writes nothing and re-kicks the job if it is still queued.
+ */
+export async function editAd(input: z.input<typeof EditAdInput>): Promise<{ ok: true } | { error: string }> {
+  const userId = await requireUserId();
+  const parsed = EditAdInput.safeParse(input);
+  if (!parsed.success) return { error: EDIT_PROBLEMS.invalid };
+
+  const saved = await queueEdit(userId, parsed.data);
+  if (!saved.ok) return { error: EDIT_PROBLEMS[saved.reason] };
+
+  const { jobIds } = saved;
+  if (jobIds.length > 0) after(() => runJobs(userId, jobIds));
+  // The chat page re-renders with the new message; the sidebar re-sorts (updatedAt).
+  refresh();
+  return { ok: true };
+}
+
+const SelectAdInput = z.object({ chatId: z.uuid(), adId: z.uuid() });
+
+/** Show this version in the chat's preview, and remember it (free, plan 09). */
+export async function selectAd(input: z.input<typeof SelectAdInput>): Promise<{ ok: boolean }> {
+  const userId = await requireUserId();
+  const parsed = SelectAdInput.safeParse(input);
+  if (!parsed.success) return { ok: false };
+  return { ok: await saveSelection(userId, parsed.data.chatId, parsed.data.adId) };
 }
