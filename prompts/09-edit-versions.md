@@ -1,6 +1,6 @@
 # 09 · Edit, Background, Remove and versions
 
-Status: approved
+Status: done
 
 <!-- review → approved → done, or dropped. Only the user approves. -->
 
@@ -211,7 +211,7 @@ They press the yellow action button. The request appears in the conversation, ta
   - `use-ad-updates.ts`: the zod shape with `parentId` and `action`.
 
   (check: lint, typecheck; one real Edit, Background and Remove in the browser, each from a different version, one of them branching from V1.)
-- [ ] 7. Verification below; screenshots at 1440 px and 390 px. *(Done except one real Edit: the Image Generation quota is used up, see Result.)*
+- [x] 7. Verification below; screenshots at 1440 px and 390 px. *(The real Edit ran on 2026-11-30 on the new Cloudinary account; see Result.)*
 
 ## Files
 
@@ -287,10 +287,11 @@ They press the yellow action button. The request appears in the conversation, ta
 - `probe:effects`.
 - Browser: a real Background (33 s) and a real Remove (21 s). The chain V1 → V2 → V3 shows in the strip, and the selection survives a reload. Every image is a signed `authenticated` URL.
 - 1440 px and 390 px screenshots, `scrollWidth` 390.
+- `check:provider --edit` on the new Cloudinary account (2026-11-30): one real Edit through `queueEdit` and `runJob`, start → check → rename → complete in 21 s (generated in 17 s by `flux-2-flash-edit`). The result is a child `Asset` at `generations/<id>`, 1536×2048 png, and its signed 4:5 rendition loads (HTTP 200).
 
-**Spent:** 2 Backgrounds and 2 Removes (budget 2 and 2), about 0.56 transformation credits. 0 Edits: both Edit starts were refused with `429 rate_limit_error MG_00602` because the account's Image Generation quota was used up (51 of 50 this month). A refused start begins nothing, so neither was billed, and the jobs failed with "you weren't charged", as designed.
+**Spent:** 2 Backgrounds and 2 Removes (budget 2 and 2), about 0.56 transformation credits. 0 Edits: both Edit starts were refused with `429 rate_limit_error MG_00602` because the account's Image Generation quota was used up (51 of 50 this month). A refused start begins nothing, so neither was billed, and the jobs failed with "you weren't charged", as designed. Then, on the new account: 1 Edit (budget 1), about 2 Image Generation credits at `economy_fast`.
 
-**Still open:** one real Edit once the Image Generation quota resets or is raised: `npm run check:provider -- --edit` (asks first, spends 1 generation, cleans up). That is the only part of this plan not yet seen succeeding on Cloudinary. Its code path is plan 07's unchanged runner, with a different saved prompt.
+**Environment changes while closing (not code):** Cloudinary moved to a new account. `setup:cloudinary` created `admuse_results` there, and `check:uploads` passes 19 of 20; strict transformations still read as off. The plan 05 `create-db` database expired unclaimed on 2026-11-30, so a new one was created, the 2 committed migrations were applied, and it was reseeded. Rows from before the switch are gone with the old database.
 
 **Differences from the plan, and why:**
 - **Signing.** Cloudinary checks a signed URL against the *decoded* transformation. The SDK's `{ effect }` turns spaces into `_`, and it signs a pre-encoded `%20` next to a `;` wrongly (401). `effectUrl` uses `raw_transformation` with plain words instead, and the saved effect strings are readable text.
