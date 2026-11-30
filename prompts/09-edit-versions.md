@@ -187,7 +187,7 @@ They press the yellow action button. The request appears in the conversation, ta
   - Remove of an object that isn't there answers `200`: it would store an unchanged version (see Risks).
   - Spent: 1 Background, 1 Remove.
 - [ ] 2. `lib/actions/ad-direction.ts`: `editPrompt` (`edit-v1`), `backgroundEffect`, `removeEffect`, `effectWords`, `seedFor(idempotencyKey)`. `lib/actions/edit.ts`: engine and cost per pill (0). (check: `npm test`. The cleaned words never contain `, ; : / _ ( ) %`; the seed is deterministic per key; empty Background words drop the prompt part; Edit has the clean-image line.)
-- [ ] 3. `lib/data/edits.ts`:
+- [x] 3. `lib/data/edits.ts`:
   - `queueEdit`: the transaction above, plus repeat handling;
   - `selectAd`;
   - `types.ts`: `Ad.parentId`, `Ad.action`, and `AssistantMessage.action`;

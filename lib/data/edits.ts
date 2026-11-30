@@ -1,0 +1,125 @@
+/**
+ * Edits of a finished ad (plan 09): queue an Edit, Background or Remove, and save which
+ * version the chat shows. Every function takes `userId` and only touches that user's rows
+ * (invariant 1).
+ *
+ * Principle: immutable versions in a tree. An edit never changes an image: its job makes a
+ * new `Asset` whose `parentId` is the version it came from (`complete` in
+ * `lib/jobs/transitions.ts`). Going back to a version only moves `Chat.selectedAssetId`.
+ */
+import { z } from "zod";
+import { prisma } from "@/lib/prisma";
+import { Prisma } from "@/lib/generated/prisma/client";
+import { EDIT_COST, editRequest, type EditAction } from "@/lib/actions/edit";
+import { PLACEHOLDER_PREFIX } from "./placeholders";
+import { monthOf } from "./usage";
+
+/** Invariant 10 for transactions (see lib/data/chats.ts). */
+const TX_LIMITS = { maxWait: 5_000, timeout: 10_000 };
+
+export type NewEdit = {
+  chatId: string;
+  /** The version to edit: an ad's id, which is the id of the job that made it. */
+  adId: string;
+  action: EditAction;
+  /** Already validated: trimmed, at most 500 characters; empty only for Background. */
+  text: string;
+  /** The browser's uuid for this press. */
+  idempotencyKey: string;
+};
+
+export type QueueEditResult =
+  /** `jobIds`: the queued job to run now (on a repeat, the one still waiting, if any). */
+  | { ok: true; repeat: boolean; jobIds: string[] }
+  | { ok: false; reason: "not_found" | "sample" | "account_deleted" };
+
+class Refused extends Error {
+  constructor(readonly reason: "not_found" | "sample" | "account_deleted") {
+    super(reason);
+  }
+}
+
+/** The finished image an ad id names, in this chat, of this user. Null for anything else. */
+async function findVersion(db: Prisma.TransactionClient | typeof prisma, userId: string, chatId: string, adId: string) {
+  if (!z.uuid().safeParse(adId).success || !z.uuid().safeParse(chatId).success) return null;
+  return db.asset.findFirst({
+    // A result Asset exists only for a succeeded job (written in the same transaction).
+    where: { generationId: adId, chatId, userId, kind: "result" },
+    select: { id: true, publicId: true, generation: { select: { direction: true } } },
+  });
+}
+
+/**
+ * Save one edit request and its queued job, in one transaction: the Message (with the
+ * version it edits), this month's UsageMonth row (for the job's foreign key), and one
+ * Generation carrying the exact request (`editRequest`) and the source's direction, so the
+ * edit keeps its ad's headline space. No network call inside (invariant 5): the source is
+ * already ours in the database.
+ *
+ * Idempotent (invariant 3): a repeat key rolls back on the unique index and returns the
+ * earlier message's job if it is still queued, so it can be re-kicked.
+ */
+export async function queueEdit(userId: string, input: NewEdit): Promise<QueueEditResult> {
+  const { chatId, adId, action, text, idempotencyKey } = input;
+  try {
+    const jobIds = await prisma.$transaction(async (tx) => {
+      const user = await tx.user.findUnique({ where: { id: userId }, select: { deletedAt: true } });
+      if (!user) throw new Refused("not_found");
+      if (user.deletedAt) throw new Refused("account_deleted");
+
+      const source = await findVersion(tx, userId, chatId, adId);
+      if (!source) throw new Refused("not_found");
+      if (source.publicId.startsWith(PLACEHOLDER_PREFIX)) throw new Refused("sample");
+
+      const message = await tx.message.create({
+        data: { chatId, userId, action, text: text || null, sourceAssetId: source.id, idempotencyKey },
+        select: { id: true },
+      });
+      const month = monthOf(new Date());
+      await tx.usageMonth.createMany({ data: [{ userId, month }], skipDuplicates: true });
+      const job = await tx.generation.create({
+        data: {
+          chatId,
+          userId,
+          messageId: message.id,
+          action,
+          sourceAssetId: source.id,
+          cost: EDIT_COST,
+          usageMonth: month,
+          idempotencyKey: `${idempotencyKey}:1`,
+          // Plan 08's rule: save the exact request before it is sent; the runner sends only this.
+          prompt: editRequest(action, text, idempotencyKey),
+          direction: source.generation?.direction ?? null,
+        },
+        select: { id: true },
+      });
+      await tx.chat.updateMany({ where: { id: chatId, userId }, data: { updatedAt: new Date() } });
+      return [job.id];
+    }, TX_LIMITS);
+    return { ok: true, repeat: false, jobIds };
+  } catch (error) {
+    if (error instanceof Refused) return { ok: false, reason: error.reason };
+    if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002")) throw error;
+
+    // This exact press was already saved. The key is looked up by userId too.
+    const earlier = await prisma.message.findUnique({
+      where: { userId_idempotencyKey: { userId, idempotencyKey } },
+      select: { chatId: true, generations: { where: { status: "queued" }, select: { id: true } } },
+    });
+    if (!earlier || earlier.chatId !== chatId) throw error;
+    return { ok: true, repeat: true, jobIds: earlier.generations.map((job) => job.id) };
+  }
+}
+
+/**
+ * Show this version in the chat's preview: `Chat.selectedAssetId`, the one piece of
+ * presentation data that changes in place (invariant 6). Free. False if the ad isn't a
+ * finished one in this user's chat. The composite "same chat" foreign key refuses an image
+ * from another chat even if this lookup were wrong.
+ */
+export async function selectAd(userId: string, chatId: string, adId: string): Promise<boolean> {
+  const version = await findVersion(prisma, userId, chatId, adId);
+  if (!version) return false;
+  const { count } = await prisma.chat.updateMany({ where: { id: chatId, userId }, data: { selectedAssetId: version.id } });
+  return count === 1;
+}

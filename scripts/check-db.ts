@@ -17,7 +17,8 @@ import { prisma } from "@/lib/prisma";
 import { createChatWithPhoto, getChat, getMessageAds, listChats } from "@/lib/data/chats";
 import { claim, complete, fail, saveTask } from "@/lib/jobs/transitions";
 import { runJob } from "@/lib/jobs/run";
-import { adPrompt, directionFor, SENT_PROMPT_MAX } from "@/lib/actions/ad-direction";
+import { adPrompt, directionFor, editPrompt, seedFor, SENT_PROMPT_MAX } from "@/lib/actions/ad-direction";
+import { queueEdit, selectAd } from "@/lib/data/edits";
 
 type Tx = Prisma.TransactionClient;
 
@@ -553,12 +554,181 @@ async function prompts() {
   }
 }
 
+/**
+ * Edits and versions (plan 09): an edit is a new message and job on a finished version;
+ * its result is a new Asset whose parent is that version; going back moves only the
+ * chat's selection. Real `queueEdit`, `selectAd` and transitions, no Cloudinary calls,
+ * as throwaway users deleted at the end.
+ */
+async function edits() {
+  console.log("\nEdits and versions (plan 09):");
+  const user = `check_edits_${randomUUID()}`;
+  const other = `check_edits_${randomUUID()}`;
+  const photo = (owner: string) => {
+    const id = randomUUID();
+    return { publicId: `users/${owner}/uploads/${id}`, cloudinaryAssetId: `check-${id}`, format: "jpg" as const, bytes: 1000, width: 100, height: 100 };
+  };
+  const stored = (jobId: string) => ({
+    publicId: `generations/${jobId}`,
+    cloudinaryAssetId: `check-${randomUUID()}`,
+    format: "png",
+    bytes: 2000,
+    width: 1536,
+    height: 2048,
+  });
+  const finish = async (jobId: string) => {
+    await claim(user, jobId);
+    await complete(user, jobId, stored(jobId));
+    return prisma.asset.findUniqueOrThrow({ where: { generationId: jobId } });
+  };
+  const selected = async (chatId: string) => (await prisma.chat.findUniqueOrThrow({ where: { id: chatId } })).selectedAssetId;
+  const edit = (chatId: string, adId: string, action: "edit" | "background" | "remove", text: string, key = randomUUID()) =>
+    queueEdit(user, { chatId, adId, action, text, idempotencyKey: key });
+
+  try {
+    const chat = await createChatWithPhoto(user, { photo: photo(user), prompt: "Perfume on white silk", variations: 2, idempotencyKey: randomUUID() });
+    const second = await createChatWithPhoto(user, { photo: photo(user), prompt: "Another chat", variations: 2, idempotencyKey: randomUUID() });
+    await createChatWithPhoto(other, { photo: photo(other), prompt: "Someone else", variations: 2, idempotencyKey: randomUUID() });
+    if (!chat.ok || !second.ok) throw new Error("createChatWithPhoto failed");
+    const [ad1, ad2] = chat.jobIds;
+    const v1 = await finish(ad1);
+    await claim(user, ad2);
+    await fail(user, ad2, "refused: check");
+    const before = await prisma.asset.findMany({ where: { userId: user }, orderBy: { id: "asc" } });
+
+    // An edit of V1.
+    const key = randomUUID();
+    const queued = await edit(chat.chatId, ad1, "edit", "make the bottle matte black", key);
+    const message = await prisma.message.findFirst({ where: { userId: user, idempotencyKey: key } });
+    const job = queued.ok ? await prisma.generation.findUniqueOrThrow({ where: { id: queued.jobIds[0] } }) : null;
+    const v1Job = await prisma.generation.findUniqueOrThrow({ where: { id: ad1 } });
+    const usage = await prisma.usageMonth.findUnique({ where: { userId_month: { userId: user, month: MONTH } } });
+    report(
+      queued.ok && message?.action === "edit" && message.sourceAssetId === v1.id && message.photoAssetId === null &&
+        job?.status === "queued" && job.action === "edit" && job.sourceAssetId === v1.id && job.cost === 0 && usage?.used === 0,
+      "An edit saves one message and one queued job on the version, at cost 0",
+      `message ${message?.action}, job ${job?.action}/${job?.status}/cost ${job?.cost}, used ${usage?.used}`,
+    );
+    report(
+      job?.prompt === editPrompt("make the bottle matte black") && job.direction === v1Job.direction && job.direction !== null,
+      "The edit saves its exact prompt and inherits the ad's direction",
+      `direction ${job?.direction}`,
+    );
+
+    const repeat = await Promise.all([edit(chat.chatId, ad1, "edit", "make the bottle matte black", key), edit(chat.chatId, ad1, "edit", "make the bottle matte black", key)]);
+    const count = await prisma.message.count({ where: { userId: user, sourceAssetId: { not: null } } });
+    report(
+      repeat.every((r) => r.ok && r.repeat && r.jobIds[0] === job?.id) && count === 1,
+      "The same press twice at once writes nothing new and hands back the queued job",
+      `${count} edit message(s)`,
+    );
+
+    // Refusals: not found looks the same for every reason (invariant 1).
+    const theirs = await queueEdit(other, { chatId: chat.chatId, adId: ad1, action: "edit", text: "steal it", idempotencyKey: randomUUID() });
+    const wrongChat = await edit(second.chatId, ad1, "edit", "wrong chat");
+    const failedAd = await edit(chat.chatId, ad2, "edit", "a failed ad");
+    const unfinished = await edit(chat.chatId, queued.ok ? queued.jobIds[0] : randomUUID(), "edit", "still queued");
+    const malformed = await edit(chat.chatId, "not-a-uuid", "edit", "bad id");
+    report(
+      [theirs, wrongChat, failedAd, unfinished, malformed].every((r) => !r.ok && r.reason === "not_found"),
+      "Another user's ad, an ad from another chat, a failed, an unfinished and a malformed one are all not found",
+      [theirs, wrongChat, failedAd, unfinished, malformed].map((r) => (r.ok ? "ok" : r.reason)).join(", "),
+    );
+
+    // A seeded placeholder ad (not in Cloudinary) is refused.
+    const msg = await prisma.message.findFirstOrThrow({ where: { userId: user, chatId: chat.chatId, action: "generate" } });
+    const sampleJob = await prisma.generation.create({
+      data: { ...queuedLike(chat.chatId, user, msg), idempotencyKey: `sample-${randomUUID()}` },
+    });
+    await claim(user, sampleJob.id);
+    await complete(user, sampleJob.id, { ...stored(sampleJob.id), publicId: `sample/check/${randomUUID()}` });
+    const sample = await edit(chat.chatId, sampleJob.id, "background", "");
+    report(!sample.ok && sample.reason === "sample", "A sample ad can't be edited", sample.ok ? "ok" : sample.reason);
+
+    // V2 = edit of V1. It completes while V1 is selected, so it takes over the preview.
+    await selectAd(user, chat.chatId, ad1);
+    const v2 = await finish(job!.id);
+    report(v2.parentId === v1.id && (await selected(chat.chatId)) === v2.id, "V2's parent is V1, and it opens because V1 was showing", "parentId = V1, selected = V2");
+
+    // V3 = Background of V2 with no words; V4 = Remove from V3: a chain three edits deep.
+    const bgKey = randomUUID();
+    const bg = await edit(chat.chatId, v2.generationId!, "background", "", bgKey);
+    const bgJob = bg.ok ? await prisma.generation.findUniqueOrThrow({ where: { id: bg.jobIds[0] } }) : null;
+    const bgMessage = await prisma.message.findFirst({ where: { userId: user, idempotencyKey: bgKey } });
+    report(
+      bgJob?.prompt === `gen_background_replace:seed_${seedFor(bgKey)}` && bgMessage?.text === null,
+      "Background with no words saves a seed-only effect and no text",
+      bgJob?.prompt ?? "none",
+    );
+    const v3 = await finish(bgJob!.id);
+    const rm = await edit(chat.chatId, v3.generationId!, "remove", "the shadow");
+    const v4 = await finish(rm.ok ? rm.jobIds[0] : randomUUID());
+    const rmJob = await prisma.generation.findUniqueOrThrow({ where: { id: v4.generationId! } });
+    report(
+      v3.parentId === v2.id && v4.parentId === v3.id && rmJob.prompt === "gen_remove:prompt_the shadow;remove-shadow_true",
+      "Edits chain: V4 ← V3 ← V2 ← V1, each a new Asset",
+      `chain of ${[v1, v2, v3, v4].length}, remove prompt "${rmJob.prompt}"`,
+    );
+
+    const after = await prisma.asset.findMany({ where: { id: { in: before.map((a) => a.id) } }, orderBy: { id: "asc" } });
+    const pixels = (a: (typeof before)[number]) => [a.publicId, a.cloudinaryAssetId, a.width, a.height, a.bytes, a.format].join("|");
+    report(
+      after.length === before.length && after.every((a, i) => pixels(a) === pixels(before[i])),
+      "No earlier version changed: every edit only added rows (invariant 6)",
+      `${before.length} earlier asset(s) identical`,
+    );
+
+    // Go back to V1 and edit again: a branch. While V1 shows, the new one takes over.
+    report(await selectAd(user, chat.chatId, ad1), "Going back to V1 saves the selection", "selected = V1");
+    const branch = await edit(chat.chatId, ad1, "edit", "warmer light");
+    const v5 = await finish(branch.ok ? branch.jobIds[0] : randomUUID());
+    const children = await prisma.asset.count({ where: { parentId: v1.id, kind: "result" } });
+    report(v5.parentId === v1.id && children === 2 && (await selected(chat.chatId)) === v5.id, "An edit of V1 after going back is a second branch from V1", `${children} children of V1`);
+
+    // A slow edit finishing after the user picked another version doesn't take over.
+    const slow = await edit(chat.chatId, ad1, "edit", "cooler light");
+    await selectAd(user, chat.chatId, v3.generationId!);
+    await finish(slow.ok ? slow.jobIds[0] : randomUUID());
+    report((await selected(chat.chatId)) === v3.id, "An edit that lands after the user picked another version leaves their pick", "selected = V3");
+
+    // selectAd refuses what isn't a finished version of this user's chat.
+    const refusedPicks = [
+      await selectAd(user, second.chatId, ad1),
+      await selectAd(other, chat.chatId, ad1),
+      await selectAd(user, chat.chatId, ad2),
+      await selectAd(user, chat.chatId, "nope"),
+    ];
+    report(refusedPicks.every((ok) => !ok) && (await selected(chat.chatId)) === v3.id, "selectAd refuses another chat's, another user's, a failed and a malformed ad", JSON.stringify(refusedPicks));
+    let fk = "allowed";
+    try {
+      await prisma.chat.update({ where: { id: second.chatId }, data: { selectedAssetId: v1.id } });
+    } catch (error) {
+      fk = describe(error);
+    }
+    report(fk.startsWith("P2003"), "The database refuses selecting an image from another chat", fk);
+
+    // The read: each ad knows its parent and what made it.
+    const read = await getChat(user, chat.chatId);
+    const all = read?.messages.flatMap((m) => (m.role === "assistant" ? m.ads : [])) ?? [];
+    const byId = new Map(all.map((ad) => [ad.id, ad]));
+    report(
+      byId.get(ad1)?.parentId === null && byId.get(v2.generationId!)?.parentId === ad1 && byId.get(v4.generationId!)?.action === "remove" &&
+        byId.get(v4.generationId!)?.parentId === v3.generationId,
+      "getChat gives each ad its action and parent ad",
+      `${all.length} ads`,
+    );
+  } finally {
+    await prisma.user.deleteMany({ where: { id: { in: [user, other] } } });
+  }
+}
+
 async function main() {
   await refusals();
   await cascade();
   await newChats();
   await jobs();
   await prompts();
+  await edits();
   await ownership();
   console.log(failures === 0 ? "\nAll checks passed." : `\n${failures} check(s) failed.`);
   process.exitCode = failures === 0 ? 0 : 1;

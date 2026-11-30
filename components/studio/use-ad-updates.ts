@@ -16,6 +16,8 @@ const AdsAnswer = z.object({
     z.object({
       id: z.string(),
       status: z.enum(["queued", "running", "succeeded", "failed"]),
+      action: z.enum(["generate", "edit", "background", "remove"]),
+      parentId: z.string().nullable(),
       alt: z.string(),
       formats: z.object({ "1:1": Rendition, "4:5": Rendition, "16:9": Rendition }).nullable(),
     }),

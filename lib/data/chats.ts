@@ -14,7 +14,7 @@ import type { ConfirmedPhoto } from "@/lib/cloudinary/uploads";
 import { GENERATE_COST_PER_VARIATION } from "@/lib/actions/generate";
 import { adPrompt, directionFor } from "@/lib/actions/ad-direction";
 import { chatTitle } from "@/lib/validation";
-import type { Ad, Chat, ChatSummary, Message } from "./types";
+import type { Ad, AdAction, Chat, ChatSummary, Message } from "./types";
 import { altFor, toFormats, toProductPhoto } from "./images";
 import { monthOf } from "./usage";
 
@@ -87,6 +87,7 @@ export async function getChat(userId: string, chatId: string): Promise<Chat | nu
       id: `${message.id}:reply`,
       role: "assistant",
       messageId: message.id,
+      action: message.action,
       createdAt: message.generations[0].createdAt.toISOString(),
       ads: message.generations.map(toAd),
     };
@@ -106,7 +107,10 @@ const JOB_ORDER = [{ createdAt: "asc" }, { id: "asc" }] satisfies Prisma.Generat
 const JOB_FIELDS = {
   id: true,
   status: true,
+  action: true,
   createdAt: true,
+  // An edit's source is a result Asset; its generationId is the parent ad's id (plan 09).
+  sourceAsset: { select: { generationId: true } },
   result: { select: { publicId: true } },
 } satisfies Prisma.GenerationSelect;
 
@@ -115,6 +119,9 @@ function toAd(job: Prisma.GenerationGetPayload<{ select: typeof JOB_FIELDS }>): 
   return {
     id: job.id,
     status: job.status,
+    // Message jobs are never fill or upscale (a CHECK), so this is one of the four actions.
+    action: job.action as AdAction,
+    parentId: job.sourceAsset.generationId,
     alt: altFor(job.result),
     formats: job.status === "succeeded" && job.result ? toFormats(job.result, `admuse-${job.id.slice(0, 8)}`) : null,
   };

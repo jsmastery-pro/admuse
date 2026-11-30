@@ -27,10 +27,19 @@ export type Rendition = {
   height: number;
 };
 
+/** What made an ad: a prompt, or one of the edit pills (plan 09). */
+export type AdAction = "generate" | "edit" | "background" | "remove";
+
 /** One AI-made image (one generation). */
 export type Ad = {
   id: string;
   status: AdStatus;
+  action: AdAction;
+  /**
+   * The ad this one was made from (an edit's source version), or null when it was made
+   * from the product photo. Versions form a tree through this id (data model §5).
+   */
+  parentId: string | null;
   /** Describes the image for screen readers. */
   alt: string;
   /** Set only once the ad has succeeded. */
@@ -60,6 +69,8 @@ export type AssistantMessage = {
   role: "assistant";
   /** The user message whose jobs these are. The studio polls its status by this id. */
   messageId: string;
+  /** What the user asked for: a new ad, or an edit of one. */
+  action: AdAction;
   createdAt: string;
   ads: Ad[];
 };
