@@ -4,14 +4,31 @@
  * The data model stores ids, never URLs (a signed URL is a credential, and formats are
  * derived: *derive cheap, store expensive*). Real images are private Cloudinary assets,
  * shown only through URLs signed here per request (`lib/cloudinary/urls.ts`). The seed's
- * PLACEHOLDER ids (`sample/…`) still map to Unsplash photos until lesson 7 replaces them.
+ * PLACEHOLDER ids (`sample/…`) still map to Unsplash photos until a cleanup plan.
+ *
+ * Plan 10: every format of an ad is a smart crop with its headline drawn on top; 16:9 is
+ * a crop of the version's stored generative fill, so it exists only once that fill does.
+ * Downloads go through `/api/ads/<id>/download`, which names the file and redirects here.
  */
 import { signedPhotoUrl, signedRenditionUrl } from "@/lib/cloudinary/urls";
-import type { AdFormat, ProductPhoto, Rendition } from "./types";
+import { headlineSpace } from "@/lib/actions/ad-direction";
+import type { AdFormat, Formats, ProductPhoto, Rendition } from "./types";
 import { placeholderFor, PLACEHOLDER_PREFIX } from "./placeholders";
 
 /** Just the columns this module reads. */
 export type AssetRef = { publicId: string };
+
+/** A finished ad, as `toFormats` and the download route need it. */
+export type AdImage = {
+  /** The ad's id (its job's id): names its download route. */
+  adId: string;
+  publicId: string;
+  headline: string | null;
+  /** The job's direction key: where the headline goes (top or left). */
+  direction: string | null;
+  /** The version's stored 16:9 fill, once it succeeded. */
+  fillPublicId: string | null;
+};
 
 const SIZES: Record<AdFormat, { width: number; height: number }> = {
   "1:1": { width: 1080, height: 1080 },
@@ -19,7 +36,7 @@ const SIZES: Record<AdFormat, { width: number; height: number }> = {
   "16:9": { width: 1920, height: 1080 },
 };
 
-const isPlaceholder = (asset: AssetRef) => asset.publicId.startsWith(PLACEHOLDER_PREFIX);
+export const isPlaceholder = (asset: AssetRef) => asset.publicId.startsWith(PLACEHOLDER_PREFIX);
 
 /** A product photo (an upload), or null if it can't be shown. */
 export function toProductPhoto(asset: AssetRef): ProductPhoto | null {
@@ -37,55 +54,62 @@ export function altFor(asset: AssetRef | null): string {
   return "Ad made from your product photo";
 }
 
+/** `4:5` → `4x5`, as in the download route's query and the file name. */
+export const formatParam = (format: AdFormat) => format.replace(":", "x");
+
+function downloadPath(adId: string, format: AdFormat): string {
+  return `/api/ads/${encodeURIComponent(adId)}/download?format=${formatParam(format)}`;
+}
+
 /** Every format of a finished ad, or null if its image can't be shown. */
-export function toFormats(asset: AssetRef, name: string): Record<AdFormat, Rendition> | null {
-  const rendition = isPlaceholder(asset) ? placeholderRendition(asset) : cloudinaryRendition(asset);
-  if (!rendition) return null;
-  return {
-    "1:1": rendition("1:1", name),
-    "4:5": rendition("4:5", name),
-    "16:9": rendition("16:9", name),
-  };
-}
-
-type RenditionFor = (format: AdFormat, name: string) => Rendition;
-
-const fileName = (name: string, format: AdFormat) => `${name}-${format.replace(":", "x")}`;
-
-/** Signed Cloudinary crops; the download URL serves a JPG attachment (`fl_attachment`). */
-function cloudinaryRendition(asset: AssetRef): RenditionFor {
-  return (format, name) => {
-    const { width, height } = SIZES[format];
-    return {
-      url: signedRenditionUrl(asset.publicId, width, height),
-      downloadUrl: signedRenditionUrl(asset.publicId, width, height, fileName(name, format)),
-      width,
-      height,
-    };
-  };
-}
-
-/* PLACEHOLDER (seeded dev chats). Delete with placeholders.ts in lesson 7. */
-
-function unsplash(id: string) {
-  return `https://images.unsplash.com/photo-${id}`;
+export function toFormats(image: AdImage): Formats | null {
+  const url = displayUrl(image);
+  if (!url) return null;
+  const rendition = (format: AdFormat): Rendition => ({ ...SIZES[format], url: url(format), downloadUrl: downloadPath(image.adId, format) });
+  // Sample ads have no fill: their 16:9 stays an Unsplash crop.
+  const wide = isPlaceholder(image) || image.fillPublicId ? rendition("16:9") : null;
+  return { "1:1": rendition("1:1"), "4:5": rendition("4:5"), "16:9": wide };
 }
 
 /**
- * Display URLs stay bare (our image pattern allows no query string). Downloads crop on
- * Unsplash's side, and `dl` sends `Content-Disposition: attachment`.
+ * Where a download of one format goes: a signed Cloudinary URL that serves a named JPG
+ * attachment, headline included. Null when that format doesn't exist (16:9 before its fill).
  */
-function placeholderRendition(asset: AssetRef): RenditionFor | null {
-  const placeholder = placeholderFor(asset.publicId);
-  if (!placeholder) return null;
-  const url = unsplash(placeholder.unsplashId);
-  return (format, name) => {
-    const { width, height } = SIZES[format];
-    return {
-      url,
-      width,
-      height,
-      downloadUrl: `${url}?w=${width}&h=${height}&fit=crop&crop=entropy&q=85&dl=${fileName(name, format)}.jpg`,
-    };
-  };
+export function downloadTarget(image: AdImage, format: AdFormat, fileName: string): string | null {
+  const { width, height } = SIZES[format];
+  if (isPlaceholder(image)) {
+    const placeholder = placeholderFor(image.publicId);
+    if (!placeholder) return null;
+    // Unsplash crops on its side, and `dl` sends `Content-Disposition: attachment`.
+    return `${unsplash(placeholder.unsplashId)}?w=${width}&h=${height}&fit=crop&crop=entropy&q=85&dl=${fileName}.jpg`;
+  }
+  const source = sourceFor(image, format);
+  return source ? signedRenditionUrl(source, { width, height, headline: headlineOf(image), download: fileName }) : null;
+}
+
+/** The stored image a format is cut from: the ad, or for 16:9 its fill. */
+function sourceFor(image: AdImage, format: AdFormat): string | null {
+  return format === "16:9" ? image.fillPublicId : image.publicId;
+}
+
+function headlineOf(image: AdImage) {
+  // Edits inherit their source's direction (plan 09); no known direction → the top band.
+  return image.headline ? { text: image.headline, space: headlineSpace(image.direction) ?? "top" } : null;
+}
+
+/** Display URLs per format, or null if the image can't be shown. */
+function displayUrl(image: AdImage): ((format: AdFormat) => string) | null {
+  if (isPlaceholder(image)) {
+    const placeholder = placeholderFor(image.publicId);
+    // Bare: our image pattern allows no query string; the frame crops it with object-cover.
+    return placeholder ? () => unsplash(placeholder.unsplashId) : null;
+  }
+  const headline = headlineOf(image);
+  return (format) => signedRenditionUrl(sourceFor(image, format) ?? image.publicId, { ...SIZES[format], headline });
+}
+
+/* PLACEHOLDER (seeded dev chats). Delete with placeholders.ts. */
+
+function unsplash(id: string) {
+  return `https://images.unsplash.com/photo-${id}`;
 }

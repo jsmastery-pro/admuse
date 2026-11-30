@@ -50,3 +50,8 @@ export function statusLine(list: Ad[], action: AdAction = "generate"): string {
 export function inFlight(list: Ad[]) {
   return list.some((ad) => ad.status === "queued" || ad.status === "running");
 }
+
+/** Ads or their 16:9 fills still on their way: the studio keeps asking about these (plan 10). */
+export function busy(list: Ad[]) {
+  return inFlight(list) || list.some((ad) => ad.fill === "queued" || ad.fill === "running");
+}

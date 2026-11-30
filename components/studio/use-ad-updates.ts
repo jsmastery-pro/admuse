@@ -4,22 +4,25 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { z } from "zod";
 import type { Ad, AssistantMessage } from "@/lib/data/types";
-import { inFlight } from "./status-line";
+import { busy } from "./status-line";
 
 const POLL_MS = 2_000;
 const REQUEST_TIMEOUT_MS = 10_000;
 
 /** What the status route answers, checked before the UI uses it (invariant 9). */
 const Rendition = z.object({ url: z.string(), downloadUrl: z.string(), width: z.number(), height: z.number() });
+const Status = z.enum(["queued", "running", "succeeded", "failed"]);
 const AdsAnswer = z.object({
   ads: z.array(
     z.object({
       id: z.string(),
-      status: z.enum(["queued", "running", "succeeded", "failed"]),
+      status: Status,
       action: z.enum(["generate", "edit", "background", "remove"]),
       parentId: z.string().nullable(),
       alt: z.string(),
-      formats: z.object({ "1:1": Rendition, "4:5": Rendition, "16:9": Rendition }).nullable(),
+      headline: z.string().nullable(),
+      fill: Status.nullable(),
+      formats: z.object({ "1:1": Rendition, "4:5": Rendition, "16:9": Rendition.nullable() }).nullable(),
     }),
   ),
 });
@@ -61,14 +64,21 @@ export function useAdUpdates(
   const [gone, setGone] = useState<ReadonlySet<string>>(() => new Set());
   const [tick, setTick] = useState(0);
 
+  // A polled answer is newer than the page only while the page still shows work in flight.
+  // Once the server's own render says it's done, the server wins: it is at least as new, and
+  // it carries changes the poll never saw (a headline saved since, plan 10).
   const live = useMemo(
-    () => replies.map((reply) => (updates[reply.messageId] ? { ...reply, ads: updates[reply.messageId] } : reply)),
+    () =>
+      replies.map((reply) =>
+        updates[reply.messageId] && busy(reply.ads) ? { ...reply, ads: updates[reply.messageId] } : reply,
+      ),
     [replies, updates],
   );
 
-  // The replies to ask about, as a stable string so the effect only restarts when it changes.
+  // The replies to ask about (an ad or a 16:9 fill still on its way), as a stable string so
+  // the effect only restarts when it changes.
   const pending = live
-    .filter((reply) => inFlight(reply.ads) && !gone.has(reply.messageId))
+    .filter((reply) => busy(reply.ads) && !gone.has(reply.messageId))
     .map((reply) => reply.messageId)
     .join(",");
 

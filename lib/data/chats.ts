@@ -109,13 +109,29 @@ const JOB_FIELDS = {
   status: true,
   action: true,
   createdAt: true,
+  // Where the headline goes (plan 08's direction; edits inherit it, plan 09).
+  direction: true,
   // An edit's source is a result Asset; its generationId is the parent ad's id (plan 09).
   sourceAsset: { select: { generationId: true } },
-  result: { select: { publicId: true } },
+  result: {
+    select: {
+      publicId: true,
+      headline: true,
+      // This version's 16:9 fill (plan 10): the latest one. The one-rendition index allows
+      // only one that isn't failed, so a newer one exists only after a failure.
+      generationsFrom: {
+        where: { action: "fill" },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: 1,
+        select: { status: true, result: { select: { publicId: true } } },
+      },
+    },
+  },
 } satisfies Prisma.GenerationSelect;
 
 /** One job → one ad tile. Only a succeeded job has images, and only through signed URLs. */
 function toAd(job: Prisma.GenerationGetPayload<{ select: typeof JOB_FIELDS }>): Ad {
+  const fill = job.result?.generationsFrom[0] ?? null;
   return {
     id: job.id,
     status: job.status,
@@ -123,7 +139,18 @@ function toAd(job: Prisma.GenerationGetPayload<{ select: typeof JOB_FIELDS }>): 
     action: job.action as AdAction,
     parentId: job.sourceAsset.generationId,
     alt: altFor(job.result),
-    formats: job.status === "succeeded" && job.result ? toFormats(job.result, `admuse-${job.id.slice(0, 8)}`) : null,
+    headline: job.result?.headline ?? null,
+    fill: fill?.status ?? null,
+    formats:
+      job.status === "succeeded" && job.result
+        ? toFormats({
+            adId: job.id,
+            publicId: job.result.publicId,
+            headline: job.result.headline,
+            direction: job.direction,
+            fillPublicId: fill?.status === "succeeded" ? (fill.result?.publicId ?? null) : null,
+          })
+        : null,
   };
 }
 

@@ -21,6 +21,7 @@ import { writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { credentials, sdk, withTimeout } from "@/lib/cloudinary/client";
+import { signedRenditionUrl } from "@/lib/cloudinary/urls";
 
 const PRODUCT_URL = "https://images.unsplash.com/photo-1458538977777-0549b2370168?w=1000&q=80";
 const FONT = "Chakra Petch@google";
@@ -142,6 +143,33 @@ async function main() {
         }
       }
     }
+
+    // The app's own URLs (lib/cloudinary/urls.ts): every format, both headline spaces, and a download.
+    console.log("\nThe app's signedRenditionUrl");
+    const SIZES = { "1:1": [1080, 1080], "4:5": [1080, 1350], "16:9": [1920, 1080] } as const;
+    for (const [format, [width, height]] of Object.entries(SIZES)) {
+      for (const space of ["top", "left"] as const) {
+        const url = signedRenditionUrl(photoId, { width, height, headline: { text: "Cold brew, reimagined", space } });
+        const result = await look(url);
+        console.log(`  ${result.ok ? "✅" : "❌"} ${format} ${space.padEnd(4)} ${result.detail}`);
+        if (result.ok && result.body) {
+          const file = join(OUT, `app-${format.replace(":", "x")}-${space}.jpg`);
+          await writeFile(file, Buffer.from(result.body));
+          samples.push(file);
+        }
+      }
+    }
+    const download = signedRenditionUrl(photoId, {
+      width: 1080,
+      height: 1350,
+      headline: { text: "Cold brew, reimagined", space: "top" },
+      download: "cold-brew-ad-2-v3-4x5",
+    });
+    const answer = await fetch(download, { method: "HEAD", signal: AbortSignal.timeout(30_000) });
+    const disposition = answer.headers.get("content-disposition") ?? "";
+    const named = answer.status === 200 && disposition.includes('filename="cold-brew-ad-2-v3-4x5.jpg"');
+    console.log(`  ${named ? "✅" : "❌"} download  ${answer.status} ${disposition} ${answer.headers.get("content-type")}`);
+
     console.log(`\nSamples:\n  ${samples.join("\n  ")}`);
   } finally {
     await sdk().uploader.destroy(photoId, { type: "authenticated", invalidate: true }).catch(() => {});

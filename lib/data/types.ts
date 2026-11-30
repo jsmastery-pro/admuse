@@ -15,17 +15,23 @@ export type AdFormat = "1:1" | "4:5" | "16:9";
 export const AD_FORMATS: readonly AdFormat[] = ["1:1", "4:5", "16:9"];
 
 /**
- * One way to show an ad. The URLs are opaque: the server builds (and later
- * signs) them, the browser only uses them. Never assemble an image URL in a component.
+ * One way to show an ad. The URLs are opaque: the server builds (and signs) them, the
+ * browser only uses them. Never assemble an image URL in a component.
  */
 export type Rendition = {
-  /** For display, cropped to `width`:`height` by its frame. */
+  /** For display, cropped to `width`:`height`, with the ad's headline drawn on it. */
   url: string;
-  /** Same image at this size, served as a file download. */
+  /** Same image as a named JPG file: our download route, which redirects to a signed URL (plan 10). */
   downloadUrl: string;
   width: number;
   height: number;
 };
+
+/**
+ * Every format of a finished ad. 1:1 and 4:5 are smart crops, always there; 16:9 is a
+ * generative fill made once per version on request, so it is null until that fill succeeded.
+ */
+export type Formats = { "1:1": Rendition; "4:5": Rendition; "16:9": Rendition | null };
 
 /** What made an ad: a prompt, or one of the edit pills (plan 09). */
 export type AdAction = "generate" | "edit" | "background" | "remove";
@@ -42,8 +48,12 @@ export type Ad = {
   parentId: string | null;
   /** Describes the image for screen readers. */
   alt: string;
+  /** Drawn on every format by Cloudinary (a text layer), never stored as pixels (plan 10). */
+  headline: string | null;
+  /** This version's 16:9 fill job: null when none was asked for (plan 10). */
+  fill: AdStatus | null;
   /** Set only once the ad has succeeded. */
-  formats: Record<AdFormat, Rendition> | null;
+  formats: Formats | null;
 };
 
 export type ProductPhoto = {

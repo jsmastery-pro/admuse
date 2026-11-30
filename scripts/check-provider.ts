@@ -195,7 +195,7 @@ async function realGeneration(userId: string, cleanup: string[]) {
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   report(unsigned.status === 401, "An unsigned URL is refused", `HTTP ${unsigned.status}`);
-  const signed = await fetch(signedRenditionUrl(publicId, 1080, 1350), { signal: AbortSignal.timeout(TIMEOUT_MS) });
+  const signed = await fetch(signedRenditionUrl(publicId, { width: 1080, height: 1350, headline: null }), { signal: AbortSignal.timeout(TIMEOUT_MS) });
   report(signed.status === 200, "The signed 4:5 rendition loads", `HTTP ${signed.status}, ${signed.headers.get("content-type")}`);
 }
 
@@ -248,7 +248,7 @@ async function realEdit(userId: string, cleanup: string[]) {
     "The edit is a new Asset, child of the ad it edited, at generations/<id>",
     `${after.result.width}×${after.result.height} ${after.result.format}`,
   );
-  const signed = await fetch(signedRenditionUrl(after.result.publicId, 1080, 1350), { signal: AbortSignal.timeout(TIMEOUT_MS) });
+  const signed = await fetch(signedRenditionUrl(after.result.publicId, { width: 1080, height: 1350, headline: null }), { signal: AbortSignal.timeout(TIMEOUT_MS) });
   report(signed.status === 200, "The signed 4:5 rendition of the edit loads", `HTTP ${signed.status}`);
 }
 
