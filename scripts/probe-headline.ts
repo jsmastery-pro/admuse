@@ -12,7 +12,7 @@
  *   raw      our encoded layer through `raw_transformation`: the SDK signs it as written
  *   decoded  our encoded layer in the URL, signed over the form Cloudinary decodes it to
  *
- * It uploads one private check image, saves two rendered samples to `--out` (default: the
+ * It uploads one private check image, saves each rendered headline to `--out` (default: the
  * system temp folder) for a person to look at, and deletes the image at the end.
  */
 import "dotenv/config";
@@ -36,6 +36,10 @@ const HEADLINES = [
   "#1 for $20, €18 or £16",
   '"Quoted" + plus: semi; done',
   "Eighty characters exactly: a headline that wraps onto three lines at seventy px",
+  "Wow! “Smart” quotes",
+  "Привет мир",
+  "日本語の広告",
+  "สวัสดี Việt Nam",
   "Hello 👋",
 ];
 
@@ -131,8 +135,8 @@ async function main() {
       ] as const) {
         const result = await look(build(photoId, text));
         console.log(`  ${result.ok ? "✅" : "❌"} ${name.padEnd(7)} ${result.detail}`);
-        if (result.ok && result.body && samples.length < 2 && (text.includes(",") || text.includes("Café"))) {
-          const file = join(OUT, `headline-${samples.length + 1}-${name}.jpg`);
+        if (result.ok && result.body && name === "decoded") {
+          const file = join(OUT, `headline-${HEADLINES.indexOf(text) + 1}.jpg`);
           await writeFile(file, Buffer.from(result.body));
           samples.push(file);
         }

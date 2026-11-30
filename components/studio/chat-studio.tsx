@@ -9,6 +9,7 @@ import { ImageTile } from "@/components/ui/image-tile";
 import { Tag } from "@/components/ui/tag";
 import { editAd, selectAd } from "@/app/(app)/(studio)/actions";
 import type { Ad, AdFormat, AssistantMessage, Chat, Message, Usage } from "@/lib/data/types";
+import { nameAds } from "@/lib/data/labels";
 import { checkPrompt, PROMPT_MAX } from "@/lib/validation";
 import { AdTile } from "./ad-tile";
 import { Composer, NOT_CONNECTED } from "./composer";
@@ -60,8 +61,8 @@ export function ChatStudio({ chat, usage }: ChatStudioProps) {
     return chat.messages.map((message) => (message.role === "assistant" ? (byId.get(message.id) ?? message) : message));
   }, [chat, liveReplies]);
 
-  // Name every ad once. Originals are "Ad 1", "Ad 2", …; an ad with edits is a family, and each
-  // member is "Ad 1 · V2", numbered oldest first. Versions are derived from parentId, never stored.
+  // Name every ad once ("Ad 1", "Ad 1 · V2"), with the same function the download route uses
+  // to name files (lib/data/labels.ts). Versions are derived from parentId, never stored.
   const { allAds, labelFor, siblingsOf, familyOf } = useMemo(() => {
     const list: Ad[] = [];
     const groups = new Map<string, Ad[]>();
@@ -72,39 +73,11 @@ export function ChatStudio({ chat, usage }: ChatStudioProps) {
         groups.set(ad.id, message.ads);
       }
     }
-    const byId = new Map(list.map((ad) => [ad.id, ad]));
-    const rootOf = (ad: Ad): Ad => {
-      let current = ad;
-      for (let hops = 0; current.parentId && byId.has(current.parentId) && hops < list.length; hops++) {
-        current = byId.get(current.parentId)!;
-      }
-      return current;
-    };
-    // A failed edit made no image, so it isn't a version: it stays out of the family.
-    const isFailedEdit = (ad: Ad) => ad.status === "failed" && ad.parentId !== null;
-    const families = new Map<string, Ad[]>();
-    for (const ad of list) {
-      if (isFailedEdit(ad)) continue;
-      const root = rootOf(ad).id;
-      families.set(root, [...(families.get(root) ?? []), ad]);
-    }
-    const roots = list.filter((ad) => rootOf(ad).id === ad.id);
-    const numbers = new Map(roots.map((ad, i) => [ad.id, i + 1]));
-    const familyOf = (id: string) => {
-      const ad = byId.get(id);
-      return ad ? (families.get(rootOf(ad).id) ?? [ad]) : [];
-    };
+    const names = nameAds(list);
     return {
       allAds: list,
-      familyOf,
-      labelFor: (id: string) => {
-        const ad = byId.get(id);
-        if (!ad) return "Ad ?";
-        const name = `Ad ${numbers.get(rootOf(ad).id) ?? "?"}`;
-        if (isFailedEdit(ad)) return `${name} · failed edit`;
-        const family = familyOf(id);
-        return family.length > 1 ? `${name} · V${family.indexOf(ad) + 1}` : name;
-      },
+      familyOf: names.familyOf,
+      labelFor: names.labelFor,
       siblingsOf: (id: string) => groups.get(id) ?? [],
     };
   }, [messages]);

@@ -81,3 +81,26 @@ export function safeReturnPath(redirectUrl: string | null | undefined, origin: s
   if (/^\/sign-(in|up)(\/|$)/.test(url.pathname)) return "/";
   return `${url.pathname}${url.search}${url.hash}`;
 }
+
+/* Headlines (plan 10). Cloudinary draws them as a text layer; `npm run probe:headline` proves the set. */
+
+export const HEADLINE_MAX = 80;
+
+/**
+ * What Chakra Petch can draw and Cloudinary signs and renders: Latin letters (Vietnamese
+ * too) and Thai, digits, spaces and this punctuation. Cyrillic, CJK and other scripts come
+ * back as empty boxes (the font has no glyphs), and emoji are refused (400).
+ */
+const HEADLINE_TEXT = /^[\p{Script=Latin}\p{Script=Thai}\p{M}\p{Nd} .,!?'’‘"“”&\-–:;()%/+#$€£]*$/u;
+
+/** One line, single spaces, trimmed, composed (NFC). Empty means "no headline". */
+export function cleanHeadline(text: string): string {
+  return text.normalize("NFC").replace(/\s+/g, " ").trim();
+}
+
+/** Returns an error message, or null when the headline (already cleaned) can be drawn. */
+export function checkHeadline(headline: string): string | null {
+  if (headline.length > HEADLINE_MAX) return `Keep it to ${HEADLINE_MAX} characters or fewer (now ${headline.length}).`;
+  if (!HEADLINE_TEXT.test(headline)) return "Headlines can use Latin or Thai letters, numbers and simple punctuation.";
+  return null;
+}
