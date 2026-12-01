@@ -103,7 +103,7 @@ Generate = 1 per variation; Edit, Background, Remove = 1; 16:9 fill = 1, once pe
   (check: all ✅, 0 generations)
 - [x] 6. Pro features on the server: download sizes by `hdDownload` (`getDownload(userId, adId, format, entitlements)`); `listChats` and `getChat` take `historyDays` (30 or none), and the chat page shows the older-chat notice. (check: `check:db` ownership still ✅; signed URLs carry `w_1080` for Free and `w_1536` for Pro)
 - [x] 7. UI: the usage pill (plan + left, links to `/pricing`); composer lines in `new-chat.tsx` and `chat-studio.tsx`; `plan-action.tsx` with `CheckoutButton`, Manage plan, and "Included in Pro". (check: `build`; screenshots at 1440 and 390, Free and Pro)
-- [ ] 8. End to end (2 generations): as Free, Generate 2 ads, and the pill drops by 2. Checkout with 4242 4242 4242 4242, and the pill reads PRO with 200 as the limit; the 4 pill enables; a download is 1536 wide. Then cancel the test subscription so the seed account is Free again. (check: screenshots + `Usage`/`Generation` rows)
+- [x] 8. End to end (2 generations): as Free, Generate 2 ads, and the pill drops by 2. Checkout with 4242 4242 4242 4242, and the pill reads PRO with 200 as the limit; the 4 pill enables; a download is 1536 wide. Then cancel the test subscription so the seed account is Free again. (check: screenshots + `Usage`/`Generation` rows)
 - [ ] 9. Close-out: Result, What we learned, index, AGENTS.md lines.
 
 ## Files

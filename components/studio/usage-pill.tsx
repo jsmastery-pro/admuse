@@ -13,7 +13,8 @@ export function UsagePill({ usage }: { usage: Usage }) {
   return (
     <Link
       href="/pricing"
-      className={tagStyles("mint", "md", `whitespace-nowrap transition hover:border-teal ${focusRing}`)}
+      // Small on phones, so "198 left" still fits beside the logo; the md tag size from 768 px.
+      className={tagStyles("mint", "sm", `whitespace-nowrap transition hover:border-teal md:px-4 md:text-sm ${focusRing}`)}
       aria-label={`${usage.planName} plan: ${left} of ${usage.limit} generations left this month. See plans.`}
     >
       {/* The icon and plan are dropped on phones so the header keeps logo and actions on one row. */}
