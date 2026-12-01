@@ -5,8 +5,8 @@
  */
 
 /**
- * Credits per variation. 0 until lesson 10 adds the charge (plan 07, user's choice):
- * jobs record what they cost, and a failed job refunds exactly that, so lesson 10
- * only changes this number and adds the conditional charge.
+ * Generations per variation (AGENTS.md: Generate = 1 per variation). Charged in the
+ * transaction that queues the jobs (plan 12); each job records its cost, and a failed
+ * job refunds exactly that.
  */
-export const GENERATE_COST_PER_VARIATION = 0;
+export const GENERATE_COST_PER_VARIATION = 1;

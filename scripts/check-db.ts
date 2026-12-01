@@ -24,6 +24,9 @@ import { getDownload } from "@/lib/data/downloads";
 
 type Tx = Prisma.TransactionClient;
 
+/** These cases test ownership, keys and races, not plan limits (those are `check:credits`). */
+const NO_LIMIT = 1_000_000;
+
 const MONTH = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1));
 const LAST_MONTH = new Date(Date.UTC(MONTH.getUTCFullYear(), MONTH.getUTCMonth() - 1, 1));
 
@@ -313,7 +316,7 @@ async function newChats() {
 
   try {
     const key = randomUUID();
-    const input = { photo: photo(), prompt: "Perfume on white silk, soft morning light", variations: 2, idempotencyKey: key };
+    const input = { photo: photo(), prompt: "Perfume on white silk, soft morning light", variations: 2, idempotencyKey: key, limit: NO_LIMIT };
     const first = await createChatWithPhoto(user, input);
     report(first.ok && !first.repeat, "A new chat saves chat, photo and prompt", JSON.stringify(await rows(user)));
 
@@ -366,6 +369,7 @@ async function jobs() {
     prompt: "Sneaker on a yellow wall, hard light",
     variations: 2,
     idempotencyKey: randomUUID(),
+    limit: NO_LIMIT,
   };
   const stored = (jobId: string) => ({
     publicId: `generations/${jobId}`,
@@ -382,8 +386,8 @@ async function jobs() {
     const queued = await prisma.generation.findMany({ where: { userId: user }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
     const usage = await prisma.usageMonth.findUnique({ where: { userId_month: { userId: user, month: MONTH } } });
     report(
-      first.jobIds.length === 2 && queued.length === 2 && queued.every((j) => j.status === "queued" && j.cost === 0) && usage?.used === 0,
-      "Generate queues 2 jobs at cost 0 with the chat; usage doesn't move",
+      first.jobIds.length === 2 && queued.length === 2 && queued.every((j) => j.status === "queued" && j.cost === 1) && usage?.used === 2,
+      "Generate queues 2 jobs at cost 1 with the chat and charges 2 (plan 12)",
       `${queued.length} jobs ${queued.map((j) => `${j.status}/${j.cost}`).join(", ")}, used ${usage?.used}`,
     );
 
@@ -500,6 +504,7 @@ async function prompts() {
     prompt: words,
     variations: 4,
     idempotencyKey: randomUUID(),
+    limit: NO_LIMIT,
   };
   const saved = async () =>
     prisma.generation.findMany({
@@ -585,12 +590,12 @@ async function edits() {
   };
   const selected = async (chatId: string) => (await prisma.chat.findUniqueOrThrow({ where: { id: chatId } })).selectedAssetId;
   const edit = (chatId: string, adId: string, action: "edit" | "background" | "remove", text: string, key = randomUUID()) =>
-    queueEdit(user, { chatId, adId, action, text, idempotencyKey: key });
+    queueEdit(user, { chatId, adId, action, text, idempotencyKey: key, limit: NO_LIMIT });
 
   try {
-    const chat = await createChatWithPhoto(user, { photo: photo(user), prompt: "Perfume on white silk", variations: 2, idempotencyKey: randomUUID() });
-    const second = await createChatWithPhoto(user, { photo: photo(user), prompt: "Another chat", variations: 2, idempotencyKey: randomUUID() });
-    await createChatWithPhoto(other, { photo: photo(other), prompt: "Someone else", variations: 2, idempotencyKey: randomUUID() });
+    const chat = await createChatWithPhoto(user, { photo: photo(user), prompt: "Perfume on white silk", variations: 2, idempotencyKey: randomUUID(), limit: NO_LIMIT });
+    const second = await createChatWithPhoto(user, { photo: photo(user), prompt: "Another chat", variations: 2, idempotencyKey: randomUUID(), limit: NO_LIMIT });
+    await createChatWithPhoto(other, { photo: photo(other), prompt: "Someone else", variations: 2, idempotencyKey: randomUUID(), limit: NO_LIMIT });
     if (!chat.ok || !second.ok) throw new Error("createChatWithPhoto failed");
     const [ad1, ad2] = chat.jobIds;
     const v1 = await finish(ad1);
@@ -599,6 +604,7 @@ async function edits() {
     const before = await prisma.asset.findMany({ where: { userId: user }, orderBy: { id: "asc" } });
 
     // An edit of V1.
+    const usedBefore = (await prisma.usageMonth.findUnique({ where: { userId_month: { userId: user, month: MONTH } } }))?.used ?? 0;
     const key = randomUUID();
     const queued = await edit(chat.chatId, ad1, "edit", "make the bottle matte black", key);
     const message = await prisma.message.findFirst({ where: { userId: user, idempotencyKey: key } });
@@ -607,9 +613,9 @@ async function edits() {
     const usage = await prisma.usageMonth.findUnique({ where: { userId_month: { userId: user, month: MONTH } } });
     report(
       queued.ok && message?.action === "edit" && message.sourceAssetId === v1.id && message.photoAssetId === null &&
-        job?.status === "queued" && job.action === "edit" && job.sourceAssetId === v1.id && job.cost === 0 && usage?.used === 0,
-      "An edit saves one message and one queued job on the version, at cost 0",
-      `message ${message?.action}, job ${job?.action}/${job?.status}/cost ${job?.cost}, used ${usage?.used}`,
+        job?.status === "queued" && job.action === "edit" && job.sourceAssetId === v1.id && job.cost === 1 && usage?.used === usedBefore + 1,
+      "An edit saves one message and one queued job on the version, and charges 1 (plan 12)",
+      `message ${message?.action}, job ${job?.action}/${job?.status}/cost ${job?.cost}, used ${usedBefore} → ${usage?.used}`,
     );
     report(
       job?.prompt === editPrompt("make the bottle matte black") && job.direction === v1Job.direction && job.direction !== null,
@@ -626,7 +632,7 @@ async function edits() {
     );
 
     // Refusals: not found looks the same for every reason (invariant 1).
-    const theirs = await queueEdit(other, { chatId: chat.chatId, adId: ad1, action: "edit", text: "steal it", idempotencyKey: randomUUID() });
+    const theirs = await queueEdit(other, { chatId: chat.chatId, adId: ad1, action: "edit", text: "steal it", idempotencyKey: randomUUID(), limit: NO_LIMIT });
     const wrongChat = await edit(second.chatId, ad1, "edit", "wrong chat");
     const failedAd = await edit(chat.chatId, ad2, "edit", "a failed ad");
     const unfinished = await edit(chat.chatId, queued.ok ? queued.jobIds[0] : randomUUID(), "edit", "still queued");
@@ -752,7 +758,7 @@ async function fills() {
   };
 
   try {
-    const chat = await createChatWithPhoto(user, { photo: photo(user), prompt: "Cold brew on marble", variations: 2, idempotencyKey: randomUUID() });
+    const chat = await createChatWithPhoto(user, { photo: photo(user), prompt: "Cold brew on marble", variations: 2, idempotencyKey: randomUUID(), limit: NO_LIMIT });
     if (!chat.ok) throw new Error("createChatWithPhoto failed");
     const [ad1, ad2] = chat.jobIds;
     await claim(user, ad1);
@@ -782,8 +788,8 @@ async function fills() {
 
     // Two presses at once (different keys): one fill.
     const [first, second] = await Promise.all([
-      queueFill(user, { chatId: chat.chatId, adId: ad1, idempotencyKey: randomUUID() }),
-      queueFill(user, { chatId: chat.chatId, adId: ad1, idempotencyKey: randomUUID() }),
+      queueFill(user, { chatId: chat.chatId, adId: ad1, idempotencyKey: randomUUID(), limit: NO_LIMIT }),
+      queueFill(user, { chatId: chat.chatId, adId: ad1, idempotencyKey: randomUUID(), limit: NO_LIMIT }),
     ]);
     const afterRace = await fillsOf(v1.id);
     report(
@@ -793,13 +799,13 @@ async function fills() {
     );
     const job = afterRace[0];
     report(
-      job.messageId === null && job.prompt === fillRequest() && job.cost === 0 && job.direction === null && job.status === "queued",
-      "The fill has no message, saves fill-v1, costs 0 for now",
+      job.messageId === null && job.prompt === fillRequest() && job.cost === 1 && job.direction === null && job.status === "queued",
+      "The fill has no message, saves fill-v1, costs 1 (plan 12)",
       `prompt "${job.prompt}"`,
     );
 
     // The same press again: nothing new.
-    const repeat = await queueFill(user, { chatId: chat.chatId, adId: ad1, idempotencyKey: job.idempotencyKey });
+    const repeat = await queueFill(user, { chatId: chat.chatId, adId: ad1, idempotencyKey: job.idempotencyKey, limit: NO_LIMIT });
     report(repeat.ok && repeat.repeat && repeat.jobId === job.id && (await fillsOf(v1.id)).length === 1, "The same press again hands back the same job", "1 fill row");
 
     // It succeeds: a child Asset of the version, not selected, not an ad.
@@ -822,28 +828,28 @@ async function fills() {
     );
 
     // After success: another press, any key, gets the same finished fill.
-    const later = await queueFill(user, { chatId: chat.chatId, adId: ad1, idempotencyKey: randomUUID() });
+    const later = await queueFill(user, { chatId: chat.chatId, adId: ad1, idempotencyKey: randomUUID(), limit: NO_LIMIT });
     report(later.ok && later.repeat && later.jobId === job.id && later.status === "succeeded" && (await fillsOf(v1.id)).length === 1, "A press after it finished reuses it: still one fill", `status ${later.ok ? later.status : "?"}`);
 
     // A fill's id is not an ad: refused everywhere an ad id is taken.
     const asAd = [
-      (await queueEdit(user, { chatId: chat.chatId, adId: job.id, action: "edit", text: "edit the fill", idempotencyKey: randomUUID() })).ok,
+      (await queueEdit(user, { chatId: chat.chatId, adId: job.id, action: "edit", text: "edit the fill", idempotencyKey: randomUUID(), limit: NO_LIMIT })).ok,
       (await saveHeadline(user, chat.chatId, job.id, "on the fill")).ok,
-      (await queueFill(user, { chatId: chat.chatId, adId: job.id, idempotencyKey: randomUUID() })).ok,
+      (await queueFill(user, { chatId: chat.chatId, adId: job.id, idempotencyKey: randomUUID(), limit: NO_LIMIT })).ok,
       await selectAd(user, chat.chatId, job.id),
     ];
     report(asAd.every((ok) => !ok), "A fill's id is refused by Edit, Headline, Extend and Select", JSON.stringify(asAd));
 
     // Another user and a failed fill.
-    const stolen = await queueFill(other, { chatId: chat.chatId, adId: ad2, idempotencyKey: randomUUID() });
+    const stolen = await queueFill(other, { chatId: chat.chatId, adId: ad2, idempotencyKey: randomUUID(), limit: NO_LIMIT });
     const v2 = await prisma.asset.findUniqueOrThrow({ where: { generationId: ad2 } });
-    const tryOne = await queueFill(user, { chatId: chat.chatId, adId: ad2, idempotencyKey: randomUUID() });
+    const tryOne = await queueFill(user, { chatId: chat.chatId, adId: ad2, idempotencyKey: randomUUID(), limit: NO_LIMIT });
     if (tryOne.ok) {
       await claim(user, tryOne.jobId);
       await fail(user, tryOne.jobId, "refused: check");
     }
     const failedRead = (await adsOf(chat.chatId)).find((ad) => ad.id === ad2);
-    const tryTwo = await queueFill(user, { chatId: chat.chatId, adId: ad2, idempotencyKey: randomUUID() });
+    const tryTwo = await queueFill(user, { chatId: chat.chatId, adId: ad2, idempotencyKey: randomUUID(), limit: NO_LIMIT });
     const v2Fills = await fillsOf(v2.id);
     report(
       !stolen.ok && stolen.reason === "not_found" && failedRead?.fill === "failed" && tryTwo.ok && !tryTwo.repeat &&
@@ -853,7 +859,7 @@ async function fills() {
     );
 
     // Downloads: named like the studio names the ad; nothing for what isn't there or isn't yours.
-    const v2Edit = await queueEdit(user, { chatId: chat.chatId, adId: ad1, action: "edit", text: "warmer light", idempotencyKey: randomUUID() });
+    const v2Edit = await queueEdit(user, { chatId: chat.chatId, adId: ad1, action: "edit", text: "warmer light", idempotencyKey: randomUUID(), limit: NO_LIMIT });
     if (v2Edit.ok) {
       await claim(user, v2Edit.jobIds[0]);
       await complete(user, v2Edit.jobIds[0], stored(v2Edit.jobIds[0]));

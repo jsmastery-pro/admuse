@@ -21,10 +21,10 @@ export const EDITS: Record<EditAction, { engine: Engine; textRequired: boolean }
 };
 
 /**
- * Credits per edit. 0 until lesson 10 adds the charge, like Generate (plan 07):
- * the job records what it cost, and a failure refunds exactly that.
+ * Generations per Edit, Background or Remove (AGENTS.md: 1). Charged when the job is
+ * queued (plan 12); the job records its cost, and a failure refunds exactly that.
  */
-export const EDIT_COST = 0;
+export const EDIT_COST = 1;
 
 /** Would these words make a request? Edit and Remove need words that survive cleaning. */
 export function hasUsableWords(action: EditAction, userWords: string): boolean {

@@ -106,6 +106,10 @@ export type Chat = {
 
 /** This month's generations: used counts every ad that hasn't failed (failures are refunded). */
 export type Usage = {
+  /** The plan Clerk Billing says the user is on (plan 12). */
+  plan: "free" | "pro";
+  /** "Free" or "Pro". */
+  planName: string;
   used: number;
   limit: number;
   /** Most variations one prompt may ask for. */

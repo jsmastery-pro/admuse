@@ -12,7 +12,7 @@ import { prisma } from "@/lib/prisma";
 import { Prisma } from "@/lib/generated/prisma/client";
 import { EDIT_COST, editRequest, type EditAction } from "@/lib/actions/edit";
 import { PLACEHOLDER_PREFIX } from "./placeholders";
-import { monthOf } from "./usage";
+import { charge, monthOf } from "./usage";
 
 /** Invariant 10 for transactions (see lib/data/chats.ts). */
 const TX_LIMITS = { maxWait: 5_000, timeout: 10_000 };
@@ -26,15 +26,17 @@ export type NewEdit = {
   text: string;
   /** The browser's uuid for this press. */
   idempotencyKey: string;
+  /** This month's limit from the caller's plan (`getEntitlements()`), checked by the charge. */
+  limit: number;
 };
 
 export type QueueEditResult =
   /** `jobIds`: the queued job to run now (on a repeat, the one still waiting, if any). */
   | { ok: true; repeat: boolean; jobIds: string[] }
-  | { ok: false; reason: "not_found" | "sample" | "account_deleted" };
+  | { ok: false; reason: "not_found" | "sample" | "account_deleted" | "over_limit" };
 
 class Refused extends Error {
-  constructor(readonly reason: "not_found" | "sample" | "account_deleted") {
+  constructor(readonly reason: "not_found" | "sample" | "account_deleted" | "over_limit") {
     super(reason);
   }
 }
@@ -61,11 +63,14 @@ export async function findVersion(db: Prisma.TransactionClient | typeof prisma, 
  * edit keeps its ad's headline space. No network call inside (invariant 5): the source is
  * already ours in the database.
  *
- * Idempotent (invariant 3): a repeat key rolls back on the unique index and returns the
- * earlier message's job if it is still queued, so it can be re-kicked.
+ * Charged (plan 12, invariant 2): `EDIT_COST` goes on this month's count only if it stays
+ * within `limit`, right after the Message, in the same transaction; if not, nothing is kept.
+ *
+ * Idempotent (invariant 3): a repeat key rolls back on the unique index (before the charge)
+ * and returns the earlier message's job if it is still queued, so it can be re-kicked.
  */
 export async function queueEdit(userId: string, input: NewEdit): Promise<QueueEditResult> {
-  const { chatId, adId, action, text, idempotencyKey } = input;
+  const { chatId, adId, action, text, idempotencyKey, limit } = input;
   try {
     const jobIds = await prisma.$transaction(async (tx) => {
       const user = await tx.user.findUnique({ where: { id: userId }, select: { deletedAt: true } });
@@ -81,7 +86,7 @@ export async function queueEdit(userId: string, input: NewEdit): Promise<QueueEd
         select: { id: true },
       });
       const month = monthOf(new Date());
-      await tx.usageMonth.createMany({ data: [{ userId, month }], skipDuplicates: true });
+      if (!(await charge(tx, userId, month, EDIT_COST, limit))) throw new Refused("over_limit");
       const job = await tx.generation.create({
         data: {
           chatId,

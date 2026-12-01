@@ -40,6 +40,8 @@ import { prisma } from "@/lib/prisma";
 const PRODUCT_URL = "https://images.unsplash.com/photo-1458538977777-0549b2370168?w=1000&q=80";
 const PROMPT = "On white silk in soft morning light, minimal and luxurious";
 const TIMEOUT_MS = 30_000;
+/** This script spends real generations only after asking; plan limits are `check:credits`'s job. */
+const NO_LIMIT = 1_000_000;
 
 let failures = 0;
 function report(ok: boolean, label: string, detail: string) {
@@ -126,7 +128,7 @@ async function refusedEffects(userId: string) {
   });
 
   for (const [action, text] of [["background", ""], ["remove", "the shadow"]] as const) {
-    const queued = await queueEdit(userId, { chatId: source.chatId, adId: source.id, action, text, idempotencyKey: randomUUID() });
+    const queued = await queueEdit(userId, { chatId: source.chatId, adId: source.id, action, text, idempotencyKey: randomUUID(), limit: NO_LIMIT });
     if (!queued.ok) {
       report(false, `${action}: queue`, queued.reason);
       continue;
@@ -235,6 +237,7 @@ async function realEdit(userId: string, cleanup: string[]) {
     action: "edit",
     text: "make the bottle frosted matte glass",
     idempotencyKey: randomUUID(),
+    limit: NO_LIMIT,
   });
   if (!queued.ok) return report(false, "Queue the edit", queued.reason);
   const jobId = queued.jobIds[0];
@@ -282,7 +285,7 @@ async function realFill(userId: string, cleanup: string[]) {
   const sourceAsset = await prisma.asset.findUniqueOrThrow({ where: { generationId: source.id } });
   await saveHeadline(userId, source.chatId, source.id, "Cold brew, reimagined");
 
-  const queued = await queueFill(userId, { chatId: source.chatId, adId: source.id, idempotencyKey: randomUUID() });
+  const queued = await queueFill(userId, { chatId: source.chatId, adId: source.id, idempotencyKey: randomUUID(), limit: NO_LIMIT });
   if (!queued.ok) return report(false, "Queue the fill", queued.reason);
   cleanup.push(resultPublicId(queued.jobId));
 
@@ -323,7 +326,7 @@ async function realFill(userId: string, cleanup: string[]) {
     console.log(`  saved ${file}`);
   }
 
-  const again = await queueFill(userId, { chatId: source.chatId, adId: source.id, idempotencyKey: randomUUID() });
+  const again = await queueFill(userId, { chatId: source.chatId, adId: source.id, idempotencyKey: randomUUID(), limit: NO_LIMIT });
   const count = await prisma.generation.count({ where: { userId, action: "fill" } });
   report(again.ok && again.repeat && again.jobId === queued.jobId && count === 1, "Extending again reuses it: one fill, nothing re-run", `${count} fill job(s)`);
 }

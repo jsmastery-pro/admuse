@@ -14,7 +14,7 @@ import { fillRequest } from "@/lib/actions/ad-direction";
 import { FILL_COST } from "@/lib/actions/fill";
 import { findVersion } from "./edits";
 import { PLACEHOLDER_PREFIX } from "./placeholders";
-import { monthOf } from "./usage";
+import { charge, monthOf } from "./usage";
 
 /** Invariant 10 for transactions (see lib/data/chats.ts). */
 const TX_LIMITS = { maxWait: 5_000, timeout: 10_000 };
@@ -25,27 +25,32 @@ export type NewFill = {
   adId: string;
   /** The browser's uuid for this press. */
   idempotencyKey: string;
+  /** This month's limit from the caller's plan (`getEntitlements()`), checked by the charge. */
+  limit: number;
 };
 
 export type QueueFillResult =
   /** The version's fill: the one this press queued, or the one that already existed. */
   | { ok: true; jobId: string; status: GenerationStatus; repeat: boolean }
-  | { ok: false; reason: "not_found" | "sample" | "account_deleted" };
+  | { ok: false; reason: "not_found" | "sample" | "account_deleted" | "over_limit" };
 
 class Refused extends Error {
-  constructor(readonly reason: "not_found" | "sample" | "account_deleted") {
+  constructor(readonly reason: "not_found" | "sample" | "account_deleted" | "over_limit") {
     super(reason);
   }
 }
 
 /**
- * Queue this version's 16:9 fill, in one transaction: this month's `UsageMonth` row (for the
- * job's foreign key; lesson 10 adds the conditional charge here) and one queued Generation
- * with no message, the version as its source, and the exact request it will send (`fill-v1`).
+ * Queue this version's 16:9 fill, in one transaction: one queued Generation with no message,
+ * the version as its source and the exact request it will send (`fill-v1`), then the charge
+ * (plan 12): `FILL_COST` on this month's count only if it stays within `limit`.
  * No network call inside (invariant 5).
+ *
+ * The charge comes after the insert on purpose: a second press, a retry or a race hits P2002
+ * on the insert, and the rollback takes nothing from the count, so "once" also means "paid once".
  */
 export async function queueFill(userId: string, input: NewFill): Promise<QueueFillResult> {
-  const { chatId, adId, idempotencyKey } = input;
+  const { chatId, adId, idempotencyKey, limit } = input;
   let sourceId: string | null = null;
   try {
     const job = await prisma.$transaction(async (tx) => {
@@ -59,8 +64,9 @@ export async function queueFill(userId: string, input: NewFill): Promise<QueueFi
       sourceId = source.id;
 
       const month = monthOf(new Date());
+      // The job's foreign key needs the month's row before the insert; the charge comes after it.
       await tx.usageMonth.createMany({ data: [{ userId, month }], skipDuplicates: true });
-      return tx.generation.create({
+      const job = await tx.generation.create({
         data: {
           chatId,
           userId,
@@ -75,6 +81,8 @@ export async function queueFill(userId: string, input: NewFill): Promise<QueueFi
         },
         select: { id: true, status: true },
       });
+      if (!(await charge(tx, userId, month, FILL_COST, limit))) throw new Refused("over_limit");
+      return job;
     }, TX_LIMITS);
     return { ok: true, jobId: job.id, status: job.status, repeat: false };
   } catch (error) {

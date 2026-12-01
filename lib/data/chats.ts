@@ -16,7 +16,7 @@ import { adPrompt, directionFor } from "@/lib/actions/ad-direction";
 import { chatTitle } from "@/lib/validation";
 import type { Ad, AdAction, Chat, ChatSummary, Message } from "./types";
 import { altFor, toFormats, toProductPhoto } from "./images";
-import { monthOf } from "./usage";
+import { charge, monthOf } from "./usage";
 
 /** The user's chats, newest first. Uses the index `Chat(userId, updatedAt DESC)`. */
 export async function listChats(userId: string): Promise<ChatSummary[]> {
@@ -193,14 +193,18 @@ export type NewChat = {
   variations: number;
   /** The browser's uuid for this press of Generate. */
   idempotencyKey: string;
+  /** This month's limit from the caller's plan (`getEntitlements()`), checked by the charge. */
+  limit: number;
 };
 
 export type NewChatResult =
   /** `jobIds`: the queued jobs to run now (on a repeat, those still waiting, if any). */
   | { ok: true; chatId: string; repeat: boolean; jobIds: string[] }
-  | { ok: false; reason: "photo_in_use" | "account_deleted" };
+  | { ok: false; reason: "photo_in_use" | "account_deleted" | "over_limit" };
 
 class AccountDeleted extends Error {}
+/** The charge didn't fit: thrown inside the transaction so nothing it wrote is kept. */
+class OverLimit extends Error {}
 
 /** Invariant 10 for transactions: 5 s to get a connection and BEGIN (Prisma's default 2 s is too tight for a remote database), 10 s to finish. */
 const TX_LIMITS = { maxWait: 5_000, timeout: 10_000 };
@@ -212,8 +216,11 @@ const TX_LIMITS = { maxWait: 5_000, timeout: 10_000 };
  * Generation per variation. Either all exist or none do. No network call happens
  * inside (invariant 5): the caller confirmed the photo before, and runs the jobs after.
  *
- * Jobs cost `GENERATE_COST_PER_VARIATION` (0 until lesson 10 adds the conditional charge
- * here), so `UsageMonth.used` doesn't move and still equals the ledger's sum.
+ * The charge (plan 12, invariant 2): each job costs `GENERATE_COST_PER_VARIATION`, and
+ * `charge()` adds them to this month's count only if it stays within `limit`, in the same
+ * transaction, right after the Message (whose unique key stops a repeat before it pays) and
+ * before the jobs (whose foreign key needs the month's row). If it doesn't fit, everything
+ * rolls back: no chat, no message, no jobs. A failed job is refunded by `fail()` in `lib/jobs/transitions.ts`.
  *
  * Idempotent (invariant 3): a repeat with the same key (double click, retry after a
  * timeout, a crash after commit) hits a unique index, rolls back, and returns the
@@ -222,7 +229,7 @@ const TX_LIMITS = { maxWait: 5_000, timeout: 10_000 };
  * so one user's key can never return another user's chat.
  */
 export async function createChatWithPhoto(userId: string, input: NewChat): Promise<NewChatResult> {
-  const { photo, prompt, variations, idempotencyKey } = input;
+  const { photo, prompt, variations, idempotencyKey, limit } = input;
   if (!Number.isInteger(variations) || variations < 1 || variations > 4) throw new Error("variations must be 1 to 4");
   try {
     const saved = await prisma.$transaction(async (tx) => {
@@ -251,9 +258,10 @@ export async function createChatWithPhoto(userId: string, input: NewChat): Promi
         select: { id: true },
       });
 
-      // The month the jobs are charged to. INSERT … ON CONFLICT DO NOTHING, like the User row.
+      // The month the jobs are charged to. `charge()` creates its row first (the jobs' foreign key).
       const month = monthOf(new Date());
-      await tx.usageMonth.createMany({ data: [{ userId, month }], skipDuplicates: true });
+      const cost = variations * GENERATE_COST_PER_VARIATION;
+      if (!(await charge(tx, userId, month, cost, limit))) throw new OverLimit();
       const jobs = await tx.generation.createManyAndReturn({
         data: Array.from({ length: variations }, (_, i) => ({
           // Plan 08: the exact prompt this job will send, saved before it is sent.
@@ -277,6 +285,7 @@ export async function createChatWithPhoto(userId: string, input: NewChat): Promi
     return { ok: true, repeat: false, ...saved };
   } catch (error) {
     if (error instanceof AccountDeleted) return { ok: false, reason: "account_deleted" };
+    if (error instanceof OverLimit) return { ok: false, reason: "over_limit" };
     if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002")) throw error;
 
     // A unique index refused the write: either this exact press already saved a chat…

@@ -24,6 +24,7 @@ import { PLACEHOLDER_PRODUCTS } from "@/lib/data/placeholders";
 import { runJobs } from "@/lib/jobs/run";
 import { prisma } from "@/lib/prisma";
 import { PROMPT_MAX } from "@/lib/validation";
+import { PLANS } from "@/lib/plans";
 
 const PHOTOS = ["perfume", "sneaker", "headphones", "skincare", "coffee"] as const;
 type PhotoName = (typeof PHOTOS)[number];
@@ -75,6 +76,9 @@ async function main() {
     prompt: words,
     variations: VARIATIONS,
     idempotencyKey: randomUUID(),
+    // Charged to the seed account like a press in the app (plan 12). A script has no Clerk
+    // session to read the plan from, so it uses Free's limit: never more than the app allows.
+    limit: PLANS.free.generationsPerMonth,
   });
   if (!saved.ok) throw new Error(`createChatWithPhoto: ${saved.reason}`);
 

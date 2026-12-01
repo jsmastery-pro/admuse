@@ -86,7 +86,7 @@ Generate = 1 per variation; Edit, Background, Remove = 1; 16:9 fill = 1, once pe
 - [x] 1. Clerk setup (external change, development instance only): `npx clerk@4.4.0 enable billing --for user`; `config pull --keys billing`; add plan `pro` (Pro, 1900 USD, monthly, user) and features `four_variations`, `hd_download`, `full_history` attached to it; `config patch --dry-run`, show the diff, then apply. Check Organizations membership is optional if organizations are on. Put the plan id in `.env` as `NEXT_PUBLIC_CLERK_PRO_PLAN_ID`, and name it in `.env.example`. (check: `GET /v1/billing/plans` lists `pro` with its features)
 - [x] 2. `scripts/check-billing.ts` + `npm run check:billing`. (check: all ✅; editing the env id to something wrong makes it ❌)
 - [x] 3. `lib/entitlements.ts` + `lib/entitlements.test.mjs` (a fake `has`: free, pro, pro without one feature), `getEntitlements()` in `lib/auth.ts`, and `FREE_HISTORY_DAYS` plus the history bullet in `lib/plans.ts`. (check: `npm test`)
-- [ ] 4. The charge: `charge()` in `usage.ts`; `createChatWithPhoto`, `queueEdit` and `queueFill` take `limit` and return `over_limit`; costs set to 1; actions call `getEntitlements()`, check variations and pass the limit; over-limit texts. (check: `typecheck`; `check:db` still ✅)
+- [x] 4. The charge: `charge()` in `usage.ts`; `createChatWithPhoto`, `queueEdit` and `queueFill` take `limit` and return `over_limit`; costs set to 1; actions call `getEntitlements()`, check variations and pass the limit; over-limit texts. (check: `typecheck`; `check:db` still ✅)
 - [ ] 5. `scripts/check-credits.ts` + `npm run check:credits`, on the database, with throwaway users it deletes at the end. Cases:
   - (a) exactly at the limit: allowed;
   - (b) one over: refused with nothing written;

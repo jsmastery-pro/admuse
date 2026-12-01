@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { ChatStudio } from "@/components/studio/chat-studio";
-import { requireUserId } from "@/lib/auth";
+import { getEntitlements, requireUserId } from "@/lib/auth";
 import { getChat } from "@/lib/data/chats";
 import { getUsage } from "@/lib/data/usage";
 
@@ -8,7 +8,8 @@ import { getUsage } from "@/lib/data/usage";
 export default async function ChatPage({ params }: PageProps<"/c/[chatId]">) {
   const userId = await requireUserId();
   const { chatId } = await params;
-  const [chat, usage] = await Promise.all([getChat(userId, chatId), getUsage(userId)]);
+  const entitlements = await getEntitlements();
+  const [chat, usage] = await Promise.all([getChat(userId, chatId), getUsage(userId, entitlements)]);
   if (!chat) notFound();
 
   // key: a different chat starts with fresh selection, format and prompt.

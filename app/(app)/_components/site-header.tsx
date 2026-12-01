@@ -2,13 +2,13 @@ import { Suspense } from "react";
 import { AppHeader, type HeaderSection } from "@/components/ui/app-header";
 import { InlineError } from "@/components/studio/inline-error";
 import { UsagePill, UsagePillSkeleton } from "@/components/studio/usage-pill";
-import { requireUserId } from "@/lib/auth";
+import { getEntitlements, requireUserId } from "@/lib/auth";
 import { getUsage } from "@/lib/data/usage";
 import { AccountMenu } from "./account-menu";
 
 async function HeaderUsage() {
   const userId = await requireUserId();
-  return <UsagePill usage={await getUsage(userId)} />;
+  return <UsagePill usage={await getUsage(userId, await getEntitlements())} />;
 }
 
 /**

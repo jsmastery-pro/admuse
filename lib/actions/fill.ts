@@ -10,7 +10,7 @@ import type { Engine } from "./edit";
 export const FILL_ENGINE: Engine = "effect";
 
 /**
- * Credits per fill. AGENTS.md prices 16:9 fill at 1 (once per version); 0 until lesson 10
- * adds the charge, like every other job: the job records what it cost, a failure refunds it.
+ * Generations per 16:9 fill (AGENTS.md: 1, once per version). Charged when the job is
+ * queued (plan 12); a press that finds an existing fill pays nothing, a failure refunds it.
  */
-export const FILL_COST = 0;
+export const FILL_COST = 1;

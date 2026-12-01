@@ -6,18 +6,22 @@
  * Server actions are public endpoints: each
  * one checks the user first, validates its input, then scopes everything by userId.
  * `npm run check:auth` proves the first part.
+ *
+ * Paid actions (plan 12) read the caller's plan with `getEntitlements()` on every call and
+ * pass its limit to the data layer, which charges in the same transaction as the jobs.
  */
 import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { z } from "zod";
-import { requireUserId } from "@/lib/auth";
+import { getEntitlements, requireUserId } from "@/lib/auth";
 import { confirmUpload, signUpload, type SignedUpload } from "@/lib/cloudinary/uploads";
 import { createChatWithPhoto } from "@/lib/data/chats";
 import { queueEdit, saveHeadline, selectAd as saveSelection } from "@/lib/data/edits";
 import { queueFill } from "@/lib/data/renditions";
 import { EDIT_ACTIONS, hasUsableWords } from "@/lib/actions/edit";
 import { runJobs } from "@/lib/jobs/run";
+import type { Entitlements } from "@/lib/entitlements";
 import { PLANS } from "@/lib/plans";
 import { checkHeadline, cleanHeadline, PROMPT_MAX } from "@/lib/validation";
 import { cleanBrief } from "@/lib/actions/ad-direction";
@@ -39,13 +43,18 @@ const CreateChatInput = z.object({
   idempotencyKey: z.uuid(),
 });
 
+/** What a press that doesn't fit this month's limit says. Free users hear what Pro gives. */
+function overLimit(entitlements: Entitlements): string {
+  const base = "Not enough generations left this month.";
+  return entitlements.plan === "free" ? `${base} Pro has ${PLANS.pro.generationsPerMonth}.` : base;
+}
+
 const PROBLEMS = {
   not_found: "We couldn't find that photo. Choose it again.",
   invalid: "That photo can't be used. Use a JPG, PNG or WebP up to 10 MB.",
   unavailable: "Cloudinary didn't answer. Try again.",
   photo_in_use: "That photo is already in a chat. Choose it again.",
   account_deleted: "This account is being deleted.",
-  too_many: "Your plan makes up to 2 ads at a time.",
 } as const;
 
 /**
@@ -55,21 +64,34 @@ const PROBLEMS = {
  * No network call overlaps the transaction (invariant 5).
  * Returns an error to show, or redirects (a repeat press opens the same chat and
  * re-kicks any of its jobs still queued; claiming is a compare-and-set, so that's safe).
+ *
+ * Charged in the transaction (plan 12). There is deliberately no "enough left?" read
+ * before it: a retry of a press that already paid must find its chat, not be refused,
+ * and only the conditional charge can tell the two apart.
  */
 export async function createChat(input: z.input<typeof CreateChatInput>): Promise<{ error: string }> {
   const userId = await requireUserId();
   const parsed = CreateChatInput.safeParse(input);
   if (!parsed.success) return { error: "Check the photo and the prompt, then try again." };
   const { publicId, prompt, variations, idempotencyKey } = parsed.data;
-  // Everyone is on Free until lib/entitlements.ts reads Clerk Billing (plan 11).
-  if (variations > PLANS.free.maxVariations) return { error: PROBLEMS.too_many };
+  // The plan, from Clerk's claims, on every call: the browser's 4 is only a request.
+  const entitlements = await getEntitlements();
+  if (variations > entitlements.maxVariations) {
+    return { error: `Your plan makes up to ${entitlements.maxVariations} ads at a time.` };
+  }
 
   // Ask Cloudinary, not the browser: is this the caller's private photo, and what is it?
   const confirmed = await confirmUpload(userId, publicId);
   if (!confirmed.ok) return { error: PROBLEMS[confirmed.reason] };
 
-  const saved = await createChatWithPhoto(userId, { photo: confirmed.photo, prompt, variations, idempotencyKey });
-  if (!saved.ok) return { error: PROBLEMS[saved.reason] };
+  const saved = await createChatWithPhoto(userId, {
+    photo: confirmed.photo,
+    prompt,
+    variations,
+    idempotencyKey,
+    limit: entitlements.generationsPerMonth,
+  });
+  if (!saved.ok) return { error: saved.reason === "over_limit" ? overLimit(entitlements) : PROBLEMS[saved.reason] };
 
   // After the response (even though it ends in a redirect): the transaction has committed.
   const { jobIds } = saved;
@@ -109,8 +131,9 @@ export async function editAd(input: z.input<typeof EditAdInput>): Promise<{ ok: 
   const parsed = EditAdInput.safeParse(input);
   if (!parsed.success) return { error: EDIT_PROBLEMS.invalid };
 
-  const saved = await queueEdit(userId, parsed.data);
-  if (!saved.ok) return { error: EDIT_PROBLEMS[saved.reason] };
+  const entitlements = await getEntitlements();
+  const saved = await queueEdit(userId, { ...parsed.data, limit: entitlements.generationsPerMonth });
+  if (!saved.ok) return { error: saved.reason === "over_limit" ? overLimit(entitlements) : EDIT_PROBLEMS[saved.reason] };
 
   const { jobIds } = saved;
   if (jobIds.length > 0) after(() => runJobs(userId, jobIds));
@@ -179,8 +202,9 @@ export async function extendAd(input: z.input<typeof ExtendAdInput>): Promise<{ 
   const parsed = ExtendAdInput.safeParse(input);
   if (!parsed.success) return { error: "Pick a finished ad first." };
 
-  const saved = await queueFill(userId, parsed.data);
-  if (!saved.ok) return { error: FILL_PROBLEMS[saved.reason] };
+  const entitlements = await getEntitlements();
+  const saved = await queueFill(userId, { ...parsed.data, limit: entitlements.generationsPerMonth });
+  if (!saved.ok) return { error: saved.reason === "over_limit" ? overLimit(entitlements) : FILL_PROBLEMS[saved.reason] };
 
   if (saved.status === "queued") after(() => runJobs(userId, [saved.jobId]));
   // The page re-renders with the fill's status, and the studio polls until it lands.
