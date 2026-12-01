@@ -98,6 +98,8 @@ export type ChatSummary = {
 export type Chat = {
   id: string;
   title: string;
+  /** Last activity (ISO). Free's history shows chats active in the last 30 days (plan 12). */
+  updatedAt: string;
   /** The ad shown in the preview (presentation data, changes in place). */
   selectedAdId: string | null;
   /** Oldest first. */

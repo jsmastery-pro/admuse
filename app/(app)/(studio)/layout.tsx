@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import Link from "next/link";
+import { connection } from "next/server";
 import { ChevronDown, Plus } from "lucide-react";
 import { Barcode } from "@/components/ui/barcode";
 import { buttonStyles } from "@/components/ui/button";
@@ -8,14 +9,18 @@ import { ChatNav } from "@/components/studio/chat-nav";
 import { InlineError } from "@/components/studio/inline-error";
 import { ChatListSkeleton } from "@/components/studio/skeletons";
 import { StudioPanel } from "@/components/studio/studio-panel";
-import { requireUserId } from "@/lib/auth";
+import { getEntitlements, requireUserId } from "@/lib/auth";
+import { historySince } from "@/lib/entitlements";
 import { listChats } from "@/lib/data/chats";
 import { AccountMenu } from "../_components/account-menu";
 import { SiteHeader } from "../_components/site-header";
 
 async function RecentChats() {
   const userId = await requireUserId();
-  return <ChatNav chats={await listChats(userId)} />;
+  const entitlements = await getEntitlements();
+  // The clock decides what Free still lists (plan 12): read it per request.
+  await connection();
+  return <ChatNav chats={await listChats(userId, historySince(entitlements, new Date()))} />;
 }
 
 const newChat = (

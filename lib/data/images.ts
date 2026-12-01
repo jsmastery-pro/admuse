@@ -30,10 +30,29 @@ export type AdImage = {
   fillPublicId: string | null;
 };
 
+/** On-screen size of each format (the studio's preview). */
 const SIZES: Record<AdFormat, { width: number; height: number }> = {
   "1:1": { width: 1080, height: 1080 },
   "4:5": { width: 1080, height: 1350 },
   "16:9": { width: 1920, height: 1080 },
+};
+
+/**
+ * Download sizes (plan 12). HD (Pro's `hd_download`) is the most the stored pixels allow:
+ * results are about 1536×2048 and a 16:9 fill is 1920×1080. Standard is Free's. Both are
+ * signed crops: 0 generations, nothing stored.
+ */
+const DOWNLOAD_SIZES: Record<"standard" | "hd", Record<AdFormat, { width: number; height: number }>> = {
+  standard: {
+    "1:1": { width: 1080, height: 1080 },
+    "4:5": { width: 1080, height: 1350 },
+    "16:9": { width: 1280, height: 720 },
+  },
+  hd: {
+    "1:1": { width: 1536, height: 1536 },
+    "4:5": { width: 1536, height: 1920 },
+    "16:9": { width: 1920, height: 1080 },
+  },
 };
 
 export const isPlaceholder = (asset: AssetRef) => asset.publicId.startsWith(PLACEHOLDER_PREFIX);
@@ -73,10 +92,11 @@ export function toFormats(image: AdImage): Formats | null {
 
 /**
  * Where a download of one format goes: a signed Cloudinary URL that serves a named JPG
- * attachment, headline included. Null when that format doesn't exist (16:9 before its fill).
+ * attachment, headline included, at the standard or HD size (plan 12).
+ * Null when that format doesn't exist (16:9 before its fill).
  */
-export function downloadTarget(image: AdImage, format: AdFormat, fileName: string): string | null {
-  const { width, height } = SIZES[format];
+export function downloadTarget(image: AdImage, format: AdFormat, fileName: string, hd: boolean): string | null {
+  const { width, height } = DOWNLOAD_SIZES[hd ? "hd" : "standard"][format];
   if (isPlaceholder(image)) {
     const placeholder = placeholderFor(image.publicId);
     if (!placeholder) return null;

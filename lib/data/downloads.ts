@@ -14,8 +14,12 @@ import { JOB_ORDER, MESSAGE_ORDER } from "./chats";
 import { downloadTarget } from "./images";
 import { downloadName, nameAds } from "./labels";
 
-/** A signed URL that serves the named file, or null (404). */
-export async function getDownload(userId: string, adId: string, format: AdFormat): Promise<string | null> {
+/**
+ * A signed URL that serves the named file, or null (404). `hd` (Pro's `hd_download`,
+ * plan 12) picks the full-resolution size; it defaults to the standard size, so a caller
+ * that forgets it gives away nothing.
+ */
+export async function getDownload(userId: string, adId: string, format: AdFormat, hd = false): Promise<string | null> {
   if (!z.uuid().safeParse(adId).success) return null;
 
   // The ad: a finished job of one of this user's messages (a fill has no message: not an ad).
@@ -72,5 +76,6 @@ export async function getDownload(userId: string, adId: string, format: AdFormat
     },
     format,
     downloadName(chat.title, name, format),
+    hd,
   );
 }

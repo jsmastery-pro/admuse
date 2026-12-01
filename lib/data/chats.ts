@@ -18,10 +18,13 @@ import type { Ad, AdAction, Chat, ChatSummary, Message } from "./types";
 import { altFor, toFormats, toProductPhoto } from "./images";
 import { charge, monthOf } from "./usage";
 
-/** The user's chats, newest first. Uses the index `Chat(userId, updatedAt DESC)`. */
-export async function listChats(userId: string): Promise<ChatSummary[]> {
+/**
+ * The user's chats, newest first. Uses the index `Chat(userId, updatedAt DESC)`.
+ * `since` (plan 12): only chats active since then, for Free's history (`historySince`).
+ */
+export async function listChats(userId: string, since: Date | null = null): Promise<ChatSummary[]> {
   const chats = await prisma.chat.findMany({
-    where: { userId },
+    where: { userId, ...(since ? { updatedAt: { gte: since } } : {}) },
     orderBy: { updatedAt: "desc" },
     select: {
       id: true,
@@ -53,6 +56,7 @@ export async function getChat(userId: string, chatId: string): Promise<Chat | nu
     select: {
       id: true,
       title: true,
+      updatedAt: true,
       selectedAsset: { select: { generationId: true } },
       messages: {
         orderBy: MESSAGE_ORDER,
@@ -97,6 +101,7 @@ export async function getChat(userId: string, chatId: string): Promise<Chat | nu
   return {
     id: chat.id,
     title: chat.title,
+    updatedAt: chat.updatedAt.toISOString(),
     selectedAdId: chat.selectedAsset?.generationId ?? null,
     messages,
   };

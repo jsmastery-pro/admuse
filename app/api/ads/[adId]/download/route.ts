@@ -9,7 +9,7 @@
  * 16:9 that hasn't been extended all get the same 404 (invariant 1).
  */
 import { z } from "zod";
-import { requireUserId } from "@/lib/auth";
+import { getEntitlements, requireUserId } from "@/lib/auth";
 import { getDownload } from "@/lib/data/downloads";
 
 const Format = z.enum(["1x1", "4x5", "16x9"]).transform((value) => value.replace("x", ":") as "1:1" | "4:5" | "16:9");
@@ -22,7 +22,9 @@ export async function GET(request: Request, context: RouteContext<"/api/ads/[adI
   const format = Format.safeParse(new URL(request.url).searchParams.get("format"));
   if (!format.success) return notFound();
 
-  const target = await getDownload(userId, adId, format.data);
+  // HD (full resolution) only with Pro's `hd_download`, read from the session on every request (plan 12).
+  const { hdDownload } = await getEntitlements();
+  const target = await getDownload(userId, adId, format.data, hdDownload);
   if (!target) return notFound();
   // The signed URL is a credential for this one file: never cache the redirect.
   return new Response(null, { status: 302, headers: { Location: target, "Cache-Control": "private, no-store" } });

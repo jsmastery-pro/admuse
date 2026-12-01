@@ -21,6 +21,7 @@ import { adPrompt, directionFor, editPrompt, fillRequest, seedFor, SENT_PROMPT_M
 import { queueEdit, saveHeadline, selectAd } from "@/lib/data/edits";
 import { queueFill } from "@/lib/data/renditions";
 import { getDownload } from "@/lib/data/downloads";
+import { entitlementsFrom, historySince } from "@/lib/entitlements";
 
 type Tx = Prisma.TransactionClient;
 
@@ -882,11 +883,42 @@ async function fills() {
       named?.match(/fl_attachment:([a-z0-9-]+)/)?.[1] ?? "no name",
     );
 
+    // Plan 12: standard (Free) and HD (Pro's hd_download) download sizes are different crops.
+    const hd = await getDownload(user, ad1, "4:5", true);
+    const hdWide = await getDownload(user, ad1, "16:9", true);
+    report(
+      (named?.includes("c_fill,g_auto,w_1080,h_1350") ?? false) && (hd?.includes("c_fill,g_auto,w_1536,h_1920") ?? false) &&
+        (wideReady?.includes("w_1280,h_720") ?? false) && (hdWide?.includes("w_1920,h_1080") ?? false),
+      "Downloads are 1080×1350 and 1280×720 by default, 1536×1920 and 1920×1080 in HD",
+      `standard ${named?.match(/w_\d+,h_\d+/)?.[0]}, hd ${hd?.match(/w_\d+,h_\d+/)?.[0]}`,
+    );
+
     const cleared = await saveHeadline(user, chat.chatId, ad1, null);
     const plain = (await adsOf(chat.chatId)).find((ad) => ad.id === ad1);
     report(cleared.ok && plain?.headline === null && !(plain.formats?.["4:5"].url.includes("l_text:") ?? true), "Clearing the headline removes the text layer", "headline null");
   } finally {
     await prisma.user.deleteMany({ where: { id: { in: [user, other] } } });
+  }
+}
+
+/** Plan 12: Free lists chats active in the last 30 days; full_history lists every chat. Nothing is deleted. */
+async function history() {
+  const user = `check_history_${randomUUID()}`;
+  try {
+    await prisma.user.create({ data: { id: user } });
+    const now = new Date();
+    const old = await prisma.chat.create({ data: { userId: user, title: "Old chat", updatedAt: new Date(now.getTime() - 31 * 86_400_000) } });
+    const recent = await prisma.chat.create({ data: { userId: user, title: "Recent chat" } });
+    const free = await listChats(user, historySince(entitlementsFrom(() => false), now));
+    const pro = await listChats(user, historySince(entitlementsFrom(() => true), now));
+    const stillThere = await getChat(user, old.id);
+    report(
+      free.length === 1 && free[0].id === recent.id && pro.length === 2 && stillThere?.id === old.id,
+      "Free lists the last 30 days, full_history lists all, and an older chat still exists (for the notice)",
+      `free ${free.map((c) => c.title).join(", ")}; pro ${pro.length} chats`,
+    );
+  } finally {
+    await prisma.user.deleteMany({ where: { id: user } });
   }
 }
 
@@ -899,6 +931,7 @@ async function main() {
   await edits();
   await fills();
   await ownership();
+  await history();
   console.log(failures === 0 ? "\nAll checks passed." : `\n${failures} check(s) failed.`);
   process.exitCode = failures === 0 ? 0 : 1;
 }

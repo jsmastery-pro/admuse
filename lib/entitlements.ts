@@ -16,7 +16,7 @@
  * Pure (no server imports), so `node --test` can check it with a fake `has`.
  * The server reads it through `getEntitlements()` in `lib/auth.ts`.
  */
-import { PLANS, type PlanKey } from "./plans";
+import { FREE_HISTORY_DAYS, PLANS, type PlanKey } from "./plans";
 
 /** Clerk Billing slugs. Created on the development instance in plan 12, step 1. */
 export const CLERK_PRO_PLAN = "pro";
@@ -53,4 +53,13 @@ export function entitlementsFrom(has: Has): Entitlements {
     hdDownload: has({ feature: CLERK_FEATURES.hdDownload }),
     fullHistory: has({ feature: CLERK_FEATURES.fullHistory }),
   };
+}
+
+/**
+ * The oldest activity a chat may have and still be listed or opened: `FREE_HISTORY_DAYS`
+ * before `now` on Free, no limit (null) with `full_history`. Nothing is ever deleted.
+ */
+export function historySince(entitlements: Entitlements, now: Date): Date | null {
+  if (entitlements.fullHistory) return null;
+  return new Date(now.getTime() - FREE_HISTORY_DAYS * 24 * 60 * 60 * 1000);
 }
