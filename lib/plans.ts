@@ -53,6 +53,9 @@ export const PLANS = {
   },
 } as const satisfies Record<PlanKey, Plan>;
 
+/** Free lists chats active in this many days; Pro lists every chat. Nothing is deleted (plan 12). */
+export const FREE_HISTORY_DAYS = 30;
+
 /** One bullet: an optional bold part (a number), then the rest. */
 export type PlanLine = { strong?: string; rest: string };
 
@@ -68,6 +71,6 @@ export function planLines(key: PlanKey, plan: Plan = PLANS[key]): PlanLine[] {
     { strong: count(plan.maxVariations), rest: " variations per prompt" },
     ...(key === "free" ? EVERY_PLAN : []),
     ...(plan.hdDownload ? [{ rest: "HD downloads" }] : []),
-    { rest: plan.fullHistory ? "Full chat history" : "Recent chat history" },
+    { rest: plan.fullHistory ? "Full chat history" : `Chats from the last ${FREE_HISTORY_DAYS} days` },
   ];
 }

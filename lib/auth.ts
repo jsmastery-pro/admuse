@@ -1,4 +1,5 @@
 import { auth } from "@clerk/nextjs/server";
+import { entitlementsFrom, type Entitlements } from "@/lib/entitlements";
 
 /**
  * Who is asking. First line of every page, layout, route handler and server action.
@@ -13,4 +14,14 @@ import { auth } from "@clerk/nextjs/server";
 export async function requireUserId(): Promise<string> {
   const { userId } = await auth.protect();
   return userId;
+}
+
+/**
+ * What the caller's plan allows (plan 12), read from Clerk Billing's claims in the session
+ * token on every request: no network call. Call it after `requireUserId()`, and pass the
+ * numbers on (the charge takes `generationsPerMonth` as its limit). See `lib/entitlements.ts`.
+ */
+export async function getEntitlements(): Promise<Entitlements> {
+  const { has } = await auth();
+  return entitlementsFrom(has);
 }
