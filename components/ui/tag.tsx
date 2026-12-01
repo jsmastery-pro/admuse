@@ -25,17 +25,20 @@ type TagProps = {
   children: React.ReactNode;
 };
 
+/** Classes for anything that should look like a tag, e.g. a `<Link>` (the usage pill, plan 12). */
+export function tagStyles(tone: keyof typeof TONES = "outline", size: keyof typeof SIZES = "md", className?: string) {
+  return cx(
+    "inline-flex items-center gap-2 rounded-full border font-display font-semibold uppercase tracking-label text-ink",
+    TONES[tone],
+    SIZES[size],
+    className,
+  );
+}
+
 /** A static label: plan, status or kind. Not interactive. */
 export function Tag({ tone = "outline", size = "md", icon: Icon, dot, className, children }: TagProps) {
   return (
-    <span
-      className={cx(
-        "inline-flex items-center gap-2 rounded-full border font-display font-semibold uppercase tracking-label text-ink",
-        TONES[tone],
-        SIZES[size],
-        className,
-      )}
-    >
+    <span className={tagStyles(tone, size, className)}>
       {dot && <span aria-hidden className="size-3 rounded-full bg-teal" />}
       {Icon && <Icon aria-hidden className="size-4" strokeWidth={2} />}
       {children}

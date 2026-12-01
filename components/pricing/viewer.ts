@@ -1,8 +1,11 @@
 import { auth } from "@clerk/nextjs/server";
 import { unstable_rethrow } from "next/navigation";
+import { entitlementsFrom, type Entitlements } from "@/lib/entitlements";
+
+export type Viewer = { userId: string; entitlements: Entitlements };
 
 /**
- * Who is looking at a public page (pricing), or null when signed out.
+ * Who is looking at a public page (pricing), and their plan, or null when signed out.
  *
  * Not an access check: `/pricing` is on the proxy's allow-list, so it uses `auth()`
  * instead of `requireUserId()`, which would send a signed-out visitor to sign-in.
@@ -12,10 +15,10 @@ import { unstable_rethrow } from "next/navigation";
  *
  * It reads the request, so callers render inside a Suspense boundary (Cache Components).
  */
-export async function viewerId(): Promise<string | null> {
+export async function viewer(): Promise<Viewer | null> {
   try {
-    const { userId } = await auth();
-    return userId;
+    const { userId, has } = await auth();
+    return userId ? { userId, entitlements: entitlementsFrom(has) } : null;
   } catch (error) {
     unstable_rethrow(error);
     console.error("pricing: couldn't read the session; showing the signed-out view", error);

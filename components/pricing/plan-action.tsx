@@ -1,34 +1,30 @@
 import Link from "next/link";
-import { ArrowRight } from "lucide-react";
-import { Button, buttonStyles } from "@/components/ui/button";
+import { buttonStyles } from "@/components/ui/button";
 import type { PlanKey } from "@/lib/plans";
-import { viewerId } from "./viewer";
+import { ManagePlanButton, UpgradeButton } from "./checkout-button";
+import { UpgradeLabel } from "./upgrade-label";
+import { viewer } from "./viewer";
 
 const FULL = "w-full";
 const note = "mt-3 text-center text-sm text-ink-muted";
 
-/** "Upgrade to Pro" with the arrow at the right edge and the label centred, as drawn. */
-function UpgradeLabel() {
-  return (
-    <>
-      <span aria-hidden className="size-6 shrink-0" />
-      <span className="flex-1 text-center">Upgrade to Pro</span>
-      <ArrowRight aria-hidden className="size-6 shrink-0" strokeWidth={2} />
-    </>
-  );
+/** A label in the button's shape, not a control: there is nothing to press. */
+function Label({ children }: { children: React.ReactNode }) {
+  return <p className={buttonStyles("secondary", `${FULL} pointer-events-none`, "xl")}>{children}</p>;
 }
 
 /**
- * The button at the bottom of a plan card. Payments aren't connected yet (plan 11),
- * so it says only what is true:
+ * The button at the bottom of a plan card (plan 12: payments are on):
  * - signed out: both plans start with an account, so both lead to sign-up
  *   (Upgrade comes back here afterwards);
- * - signed in: everyone is on Free until Clerk Billing, and Pro can't be bought yet.
+ * - Free: Free is "Current plan"; Pro opens Clerk's checkout drawer;
+ * - Pro: Pro is "Current plan" with "Manage plan" (Clerk's drawer, to cancel); Free is included.
+ * The plan comes from the session's Clerk Billing claims, read on the server per request.
  */
 export async function PlanAction({ plan }: { plan: PlanKey }) {
-  const signedIn = Boolean(await viewerId());
+  const who = await viewer();
 
-  if (!signedIn) {
+  if (!who) {
     return plan === "free" ? (
       <Link href="/sign-up" className={buttonStyles("secondary", FULL, "xl")}>
         Get Started
@@ -40,24 +36,39 @@ export async function PlanAction({ plan }: { plan: PlanKey }) {
     );
   }
 
+  const current = who.entitlements.plan;
+  if (plan === current) {
+    return (
+      <>
+        <Label>Current plan</Label>
+        {current === "pro" ? <ManagePlanButton /> : <p className={note}>You&apos;re on Free.</p>}
+      </>
+    );
+  }
   if (plan === "free") {
     return (
       <>
-        {/* A label in the button's shape, not a control: there is nothing to press. */}
-        <p className={buttonStyles("secondary", `${FULL} pointer-events-none`, "xl")}>Current plan</p>
-        <p className={note}>You&apos;re on Free.</p>
+        <Label>Included in Pro</Label>
+        <p className={note}>Everything on Free, and more.</p>
       </>
     );
   }
 
+  // A Free user looking at Pro.
+  const planId = process.env.NEXT_PUBLIC_CLERK_PRO_PLAN_ID;
+  if (!planId) {
+    // Misconfigured (`npm run check:billing` catches it): say so rather than open nothing.
+    return (
+      <>
+        <Label>Upgrade to Pro</Label>
+        <p className={note}>Checkout isn&apos;t available right now.</p>
+      </>
+    );
+  }
   return (
     <>
-      <Button variant="action" size="xl" disabled aria-describedby="pro-checkout-note" className={FULL}>
-        <UpgradeLabel />
-      </Button>
-      <p id="pro-checkout-note" className={note}>
-        Pro checkout opens soon.
-      </p>
+      <UpgradeButton planId={planId} />
+      <p className={note}>Billed monthly. Cancel any time.</p>
     </>
   );
 }

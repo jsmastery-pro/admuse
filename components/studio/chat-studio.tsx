@@ -18,6 +18,7 @@ import { PreviewPanel, RESIZE_OPTIONS_ID } from "./preview-panel";
 import { statusLine } from "./status-line";
 import { StudioPanel } from "./studio-panel";
 import { useAdUpdates } from "./use-ad-updates";
+import { CostLine } from "./cost-line";
 
 type ChatStudioProps = { chat: Chat; usage: Usage };
 
@@ -373,13 +374,7 @@ export function ChatStudio({ chat, usage }: ChatStudioProps) {
               New chat
             </Link>
           </div>
-          <p className="text-xs text-ink-muted">
-            {writingHeadline
-              ? "Headlines are free."
-              : canAfford
-                ? `Uses ${cost} of your ${left} left this month.`
-                : "Not enough generations left this month."}
-          </p>
+          {writingHeadline ? <p className="text-xs text-ink-muted">Headlines are free.</p> : <CostLine usage={usage} cost={cost} />}
         </Composer>
       </StudioPanel>
 

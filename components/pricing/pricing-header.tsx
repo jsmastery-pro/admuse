@@ -1,7 +1,7 @@
 import { SiteHeader } from "@/app/(app)/_components/site-header";
 import { ForgetOnClose } from "@/components/auth/forget-on-close";
 import { AppHeader } from "@/components/ui/app-header";
-import { viewerId } from "./viewer";
+import { viewer } from "./viewer";
 
 /** The signed-out header, with Pricing marked. Also the fallback while the session is read. */
 export const publicPricingHeader = <AppHeader variant="public" active="pricing" />;
@@ -12,7 +12,7 @@ export const publicPricingHeader = <AppHeader variant="public" active="pricing" 
  * every width. Signed out, it's the header from sign-in and sign-up.
  */
 export async function PricingHeader() {
-  if (!(await viewerId())) return publicPricingHeader;
+  if (!(await viewer())) return publicPricingHeader;
   return (
     <>
       {/* Remember me unchecked: sign out once the browser has been closed (plan 04). */}

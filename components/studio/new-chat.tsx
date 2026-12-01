@@ -15,6 +15,7 @@ import { Composer } from "./composer";
 import { StudioPanel } from "./studio-panel";
 import { UploadDrop, type ChosenPhoto } from "./upload-drop";
 import { uploadPhoto } from "./upload-photo";
+import { CostLine } from "./cost-line";
 
 /**
  * The empty studio: product photo, how many variations, the prompt, Generate.
@@ -167,9 +168,7 @@ export function NewChat({ usage }: { usage: Usage }) {
             <Button type="submit" variant="action" icon={Sparkles} disabled={!canAfford || saving}>
               Generate
             </Button>
-            <p className="text-xs text-ink-muted">
-              {canAfford ? `Uses ${cost} of your ${left} left this month.` : "Not enough generations left this month."}
-            </p>
+            <CostLine usage={usage} cost={cost} />
           </div>
         </Composer>
       </StudioPanel>
