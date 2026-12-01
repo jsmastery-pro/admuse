@@ -11,7 +11,7 @@ Change it only with the user, and with a migration.
 | Thing | Lives in | Notes |
 |---|---|---|
 | Who the user is (email, name, avatar) | **Clerk** | We keep only the Clerk id, for foreign keys. |
-| Their plan (Free, Pro) | **Clerk Billing** | Never copied. `lib/entitlements.ts` turns `has()` into numbers each time. |
+| Their plan (Free, Pro) | **Clerk Billing** | Never copied. `lib/entitlements.ts` turns `has()` into numbers each time: the plan picks `lib/plans.ts`'s limits, Pro features come from `has({ feature })` (plan 12). `npm run check:billing` keeps Clerk and `lib/plans.ts` in step. |
 | Chats | Postgres `Chat` | Title, owner, selected image. |
 | What the user asked | Postgres `Message` | One row per prompt or paid pill. |
 | Images | Pixels in **Cloudinary**, one row each in `Asset` | Ids and sizes, never URLs. |
@@ -222,6 +222,7 @@ A succeeded job always has its result Asset. Both are written in the same transa
 | `used` | int | CHECK `used >= 0`. |
 
 - **The limit isn't stored.** Each charge passes the limit from `lib/entitlements.ts`, so Clerk stays the only place plans live. An upgrade counts on the next click. A downgrade with `used` above the new limit only blocks further charges.
+- **The charge (plan 12)** is `charge()` in `lib/data/usage.ts`: `updateMany … where used <= limit - cost`, one UPDATE. Generate and Edit charge right after their Message (whose key stops a repeat first) and before the jobs; the 16:9 fill charges after its Generation insert (so a P2002 on the one-fill index rolls the charge back). `npm run check:credits` proves the edge, repeats, five-at-once races and refunds.
 - **Invariant checked by `npm run audit:credits`:** for every row, `used = SUM(cost)` over that user's Generations with this `usageMonth` and `status <> 'failed'`.
 
 ## 4 · How the rules hold: the main flows
@@ -254,7 +255,7 @@ A succeeded job always has its result Asset. Both are written in the same transa
 
 **Free actions:** a headline is `UPDATE Asset SET headline … WHERE id AND userId AND kind = 'result'`. Selecting an ad is `UPDATE Chat SET selectedAssetId …`, and the composite foreign key refuses an image from another chat. Crops and downloads are signed URLs. None of these touch credits.
 
-**Reads:** sidebar `Chat WHERE userId ORDER BY updatedAt DESC`; a chat by `id AND userId` (otherwise 404); usage from this month's UsageMonth row (0 if missing); the poll reads `Generation WHERE messageId AND userId`. Pro's `full_history` filters at read time; nothing is deleted for Free users.
+**Reads:** sidebar `Chat WHERE userId ORDER BY updatedAt DESC`; a chat by `id AND userId` (otherwise 404); usage from this month's UsageMonth row (0 if missing); the poll reads `Generation WHERE messageId AND userId`. Free lists and opens chats active in the last `FREE_HISTORY_DAYS` (30); `full_history` lifts the filter (plan 12). An older chat shows a notice, not a 404; nothing is deleted for Free users.
 
 ## 5 · Versions
 

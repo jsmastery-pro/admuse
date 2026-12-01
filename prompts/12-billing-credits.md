@@ -1,6 +1,6 @@
 # 12 · Billing and credits
 
-Status: approved
+Status: done
 
 <!-- review → approved → done, or dropped. Only the user approves. -->
 
@@ -104,7 +104,7 @@ Generate = 1 per variation; Edit, Background, Remove = 1; 16:9 fill = 1, once pe
 - [x] 6. Pro features on the server: download sizes by `hdDownload` (`getDownload(userId, adId, format, entitlements)`); `listChats` and `getChat` take `historyDays` (30 or none), and the chat page shows the older-chat notice. (check: `check:db` ownership still ✅; signed URLs carry `w_1080` for Free and `w_1536` for Pro)
 - [x] 7. UI: the usage pill (plan + left, links to `/pricing`); composer lines in `new-chat.tsx` and `chat-studio.tsx`; `plan-action.tsx` with `CheckoutButton`, Manage plan, and "Included in Pro". (check: `build`; screenshots at 1440 and 390, Free and Pro)
 - [x] 8. End to end (2 generations): as Free, Generate 2 ads, and the pill drops by 2. Checkout with 4242 4242 4242 4242, and the pill reads PRO with 200 as the limit; the 4 pill enables; a download is 1536 wide. Then cancel the test subscription so the seed account is Free again. (check: screenshots + `Usage`/`Generation` rows)
-- [ ] 9. Close-out: Result, What we learned, index, AGENTS.md lines.
+- [x] 9. Close-out: Result, What we learned, index, AGENTS.md lines.
 
 ## Files
 
@@ -138,4 +138,44 @@ Generate = 1 per variation; Edit, Background, Remove = 1; 16:9 fill = 1, once pe
 
 ## Result
 
+Shipped as planned, with no schema change. Clerk Billing is on for users in the development instance, with a `pro` plan ($19.00 a month) and three features. `lib/entitlements.ts` turns `has()` into limits and flags on every request. Every paid write charges with one conditional UPDATE in the transaction that saves its jobs, and `fail()` refunds once, as before.
+
+Evidence:
+- ✅ `lint`, `typecheck`, `npm test` (46), `build` (`check:auth ok: 6 server action(s) and 2 route handler(s)`), `check:db` (all passed, including new size and history cases), `prisma migrate status` (up to date).
+- ✅ `check:billing`: billing on; `pro` 1900 USD recurring; features exactly `four_variations, hd_download, full_history`; env id = Clerk's `cplan_3Mrbg1sBWdgHM3zvAv5Shx8rrYs`; default `free_user` has none. A wrong env id → ❌.
+- ✅ `check:credits`, 20 cases, 0 generations:
+  - (a) the limit edge;
+  - (b) over limit writes nothing;
+  - (c) double click, and a retry at a full month still finds its chat;
+  - (d) 5 copies of one press: one chat, charged 2;
+  - (e) 5 different Generates with room for 2: 2 saved, 3 refused, used 10 of 10;
+  - (f) 5 Edits with 3 left: 3 saved;
+  - (g) 5 fills: one, charged 1;
+  - (h) refunds once;
+  - (i) refunds to the charged month;
+  - (j) the ledger balances after each case;
+  - (k) the caps.
+- ✅ **The principle, shown by breaking it:** with `charge()` swapped for read-then-write, (e) saved 5 of 5 (ledger 16 against used 10) and (f) saved 5 of 5 (ledger 7 against used 3). Restored from git.
+- ✅ End to end (production build, seed account, **2 real generations**; Image Generation quota 10/50 before):
+  - Free Generate → pill 10 → 8 at queue time, both jobs succeeded at cost 1, December `used` 2.
+  - Free downloads 1080×1350 and 1080².
+  - Upgrade → Clerk's drawer (Pro $19.00 per month) → "Pay with test card" → "Payment was successful!" → the pill read "PRO · 198 LEFT", 4 variations enabled, HD downloads 1536×1920 and 1536², pricing "Current plan" + "Manage plan" and "Included in Pro".
+  - The Pro item was then cancelled with `end_now` (Backend API). The seed account is back on `free_user`, and the pill read "FREE · 8 LEFT".
+  - A throwaway chat dated 31 days ago showed the older-chat notice and was missing from the sidebar; that row was deleted afterwards.
+  - Screenshots at 1440 and 390, Free and Pro; `scrollWidth` equals the width.
+
+How it differed from the plan, and why:
+- **The pre-check before `confirmUpload` was dropped.** A retry of a press that already paid would fail it at a full month and be refused instead of finding its chat, which breaks invariant 3. `check:credits` (c) now proves the retry case. The cost is one Admin API call for a press the UI already blocks.
+- **Charge order.** Generate and Edit charge after the Message and before the jobs, because the jobs' foreign key needs the month's row. The fill charges after its insert. Both are still inside the transaction a repeat rolls back.
+- **`npm test` runs with `node --import tsx`**, because `lib/entitlements.ts` imports `lib/plans.ts` (tested modules had no imports before).
+- **Other callers needed a limit too.** `check-db.ts` and `check-provider.ts` pass a non-binding limit (they test other things). `try-prompt.ts` uses Free's limit, because a script has no Clerk session.
+- **Small UI changes.** `Tag` gained `tagStyles()` so the pill can be a link. The pill uses the small tag size on phones, because "198 LEFT" wrapped the header at 390 px.
+- **The checkout needed no card typing**: the development drawer offers "Pay with test card".
+
+Not exercised end to end: a Free browser asking the server for 4 variations (the UI disables it; the action compares against `entitlements.maxVariations`, and `check:credits` (k) checks the caps).
+
+One-pass prompt: "Turn on Clerk Billing (dev) with a $19 `pro` plan and features four_variations, hd_download, full_history; add lib/entitlements.ts from has() and a check:billing that compares Clerk with lib/plans.ts. Charge every paid action with one conditional UPDATE in its queuing transaction, after the row holding the idempotency key, with no 'enough left?' read before it. Prove it with check:credits on the database (edge, repeats, five-at-once races for Generate, Edit and fill, refunds, ledger). Upgrade via CheckoutButton; HD = full-resolution crop; Free history 30 days with a notice; pill 'FREE · 3 left'."
+
 ## What we learned
+
+A limit enforced by "read how many are left, then write" passes every test you run one click at a time and fails the first time five arrive together. We watched it save five Generates when only two fit. Moving the rule into the write itself (`UPDATE … WHERE used + cost <= limit`) lets Postgres queue concurrent presses on the row and re-check each one, and putting that write in the same transaction as the idempotency key means a repeat is refused before it can pay. And the friendliest-looking optimization, an early "not enough left" check, turned out to break retries: the database is the only place that knows whether a press is new.
