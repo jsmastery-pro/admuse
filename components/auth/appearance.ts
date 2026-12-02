@@ -62,6 +62,8 @@ export const userProfileAppearance = {
 const popover = {
   userButtonPopoverCard: "rounded-panel border border-line bg-cream shadow-none",
   userButtonPopoverActionButton: "text-sm text-ink hover:bg-sand",
+  // Our own items (Profile, plan 13) use Clerk's custom-item element, muted by default.
+  userButtonPopoverCustomItemButton: "text-sm text-ink hover:bg-sand",
 } satisfies NonNullable<UserButtonAppearance>["elements"];
 
 /** The account menu at the bottom of the sidebar: avatar, then the name. */

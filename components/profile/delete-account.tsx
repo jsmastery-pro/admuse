@@ -9,7 +9,7 @@ import { deleteAccount } from "@/app/(app)/profile/actions";
 
 /**
  * Delete account (plan 13): type DELETE, then press the red button. No browser dialog.
- * On success Clerk's user is gone; sign the browser out and leave for sign-up.
+ * On success Clerk's user is gone; clear the browser's session and leave for sign-up.
  */
 export function DeleteAccountForm({ resuming }: { resuming: boolean }) {
   const { signOut } = useClerk();
@@ -26,7 +26,13 @@ export function DeleteAccountForm({ resuming }: { resuming: boolean }) {
       try {
         const result = await deleteAccount({ confirm: "DELETE" });
         if ("error" in result) return setError(result.error);
-        await signOut({ redirectUrl: "/sign-up" });
+        // The Clerk user is gone, so its session is revoked and Clerk's signOut() can hang
+        // waiting on it (seen in plan 13's end-to-end run). Give it 3 s to clear the
+        // browser's state, then leave with a full page load either way.
+        await Promise.race([signOut().catch(() => {}), new Promise((done) => setTimeout(done, 3_000))]);
+        // A full load on purpose: it drops every bit of the deleted user's client state.
+        // eslint-disable-next-line @next/next/no-location-assign-relative-destination
+        window.location.assign("/sign-up");
       } catch (caught) {
         console.error("[delete account]", caught);
         setError("Couldn't reach AdMuse. Press Delete again.");
