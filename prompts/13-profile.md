@@ -1,6 +1,6 @@
 # 13 · Profile
 
-Status: approved
+Status: done
 
 <!-- review → approved → done, or dropped. Only the user approves. -->
 
@@ -163,4 +163,27 @@ A signed-in user opens their account from the avatar menu and lands on **My Prof
 
 ## Result
 
+Shipped:
+- `/profile` drawn from the design, plus `/profile/billing` (plan panel, usage, monthly history) and `/profile/settings/…` (Clerk's `UserProfile` with path routing, themed, its delete section hidden, plus our Delete account).
+- Profile left the navbar for the account menu.
+- Delete account runs tombstone → files → rows → Clerk user from `lib/account/delete.ts`.
+
+How it differed from the plan, and why:
+- **`lib/plan-dates.ts`** instead of `lib/clerk/billing.ts`. The date logic is pure (tested with `node --test`); the Clerk reads are in `lib/clerk/profile.ts`.
+- **`lib/account/delete.ts`** holds the steps, so the action and `check:delete` run the same code. The script passes the Clerk deletion in, because `@clerk/nextjs`'s `clerkClient()` needs a request.
+- **No `FOR UPDATE` in the tombstone.** A Generate committing at the same moment can still add jobs, but `claim()` already refuses tombstoned users, so they never start and the purge removes them. I wrote this down instead of adding a lock.
+- **Clerk's `signOut()` hangs** once the user is deleted (seen in the first UI run: "Deleting…" forever). The form gives it 3 s, then does a full page load to `/sign-up`.
+- **New design-system values:** token `--text-stat` (36 px: the name, "Usage", "Account" and the numbers); Button sizes `lg` (48 px) and `field` (36 px) and variant `danger`; NavItem `size="lg"` and `onClick`; Logo `tone="cream"`; `DecorativeBell` exported from the header.
+- **Placeholder portrait:** Unsplash `photo-1758749241143-c8cc483d27ac` (teal backdrop), checked by eye.
+
+Differences from the design that remain: nav labels are "Chat Studio / Pricing" with the studio's icons (the studio design's), not "Studio / Pricing" with box and tag. No chevron beside the header avatar (Clerk's trigger). No thin arc behind the glow. ∞ became a number ("Remaining of 10").
+
+Verified:
+- lint, typecheck, `npm test` (51), build (`check:auth`: 7 actions, 2 routes), `check:db` (all, including two new month-history cases), and `check:delete` (11 ✅ against a throwaway Clerk user: refused on Pro and with queued jobs; after a crash at the tombstone a Generate is refused; a second press deletes the sent photo, the unsent photo and a stray `upload` result, every row and the Clerk user; a repeat succeeds; a bystander is untouched).
+- Browser, production build: `/profile`, `/profile/billing` and `/profile/settings` at 1440 and 390 px, with no sideways scroll. The seed account was upgraded with Clerk's saved test card from the profile's Upgrade button: the page showed "Next billing date Jan 2, 2027", Manage Plan opened Clerk's subscription drawer, then the test subscription was ended through the API. A throwaway user deleted through the UI landed on `/sign-up`, and Clerk answered 404. The account menu shows Profile, Manage account, Sign out.
+
+One prompt that would have done this in one pass: *"Plan 13: build /profile from the attached design, plus /profile/billing (plan, Clerk's next billing date, monthly history from UsageMonth and Chat) and /profile/settings (Clerk UserProfile, path routing inside Suspense, its delete section hidden). Profile moves to the UserButton menu. Delete account = our button: refuse on Pro or live jobs, tombstone, delete Cloudinary by prefix and ids (authenticated and upload), delete the User row, then the Clerk user; don't await Clerk's signOut afterwards. Prove it with check:delete on a throwaway Clerk user. 0 generations."*
+
 ## What we learned
+
+Order destructive steps so the identity goes last: purging our data before deleting the Clerk user means every failure leaves someone who can still sign in and press Delete again. A tombstone turns "half-deleted" into a safe, named state. And reading identity from its owner on every request (Clerk for name, email and photo; Clerk Billing for the date; our table for usage) let the page show three sources without copying any of them.

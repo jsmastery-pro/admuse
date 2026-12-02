@@ -265,13 +265,22 @@ query (rare). Cloudinary files are never overwritten (`overwrite: false`), so "v
 
 ## 6 · Deleting an account
 
-Clerk's `user.deleted` webhook (verified with `verifyWebhook` from `@clerk/nextjs/webhooks`, already installed)
-starts a tombstone-then-purge:
+Our own **Delete account** button (`/profile/settings`, plan 13) runs a tombstone-then-purge through
+`lib/account/delete.ts`. It replaced the planned `user.deleted` webhook: purging before the Clerk user is deleted means
+a failure leaves the user signed in and able to press Delete again, and it needs no public route or signing secret.
+Clerk's own delete section is hidden. Deletions made in the Clerk Dashboard are not caught yet (a webhook follow-up).
 
-1. `[tx]` Set `User.deletedAt`. If there's no User row, there's nothing to delete. From now on, writes and job starts refuse this user.
-2. Wait until the user has no queued or running Generations: the normal deadline fails and refunds any stuck ones.
-3. `[net]` Delete their Cloudinary files: every `Asset.publicId`, plus `generations/<id>` for every Generation, including failed ones, which may have left a file. Deleting is idempotent, so `npm run sweep` retries it after a crash.
-4. `[tx]` Delete the User row. Foreign keys cascade from User to Chat, UsageMonth, Message, Asset and Generation.
+0. Refused while the user is on Pro (Clerk doesn't document what deleting a paying user does to the subscription).
+1. `[tx]` Refuse if any Generation is queued or running; otherwise upsert the User row and set `deletedAt`. From now
+   on, writes and job starts refuse this user. A job committed at the same moment never starts: `claim()` refuses a
+   tombstoned user.
+2. `[net]` Delete their Cloudinary files: the prefix `users/<id>/uploads/` (also photos never sent), then every
+   `Asset.publicId` and `generations/<id>` for every Generation, including failed ones, as both `authenticated`
+   and `upload` (a result whose rename failed is still `upload`). Deleting is idempotent.
+3. `[tx]` Delete the User row (only if tombstoned). Foreign keys cascade from User to Chat, UsageMonth, Message, Asset and Generation.
+4. `[net]` Delete the Clerk user; a 404 counts as done. The browser then leaves for sign-up.
+
+A crash after any step leaves a state the next press finishes; `npm run check:delete` proves it with a throwaway Clerk user.
 
 Foreign keys between rows of the same chat use `NO ACTION`, which Postgres checks at the end of the statement, so one
 cascading delete removes everything. Assets are never deleted one by one.
@@ -296,7 +305,7 @@ cascading delete removes everything. Assets are never deleted one by one.
 | Limit passed in at charge time | stored on the row | Clerk owns plans. |
 | Key on Message, derived per job | key on Generation only | A repeat fails before anything is written twice. |
 | Refund to the charged month | refund to the current month | Months always balance. |
-| `user.deleted` webhook | our own Delete button | Catches deletions from Clerk's own screens too. |
+| Our own Delete button, purge first (plan 13) | `user.deleted` webhook | A failure leaves the user signed in to finish it; no public route or secret. Dashboard deletions wait for a webhook. |
 | Tombstone, then purge | delete now, files best effort | No orphaned paid files after a crash or a running job. |
 
 ## 8 · Open questions for the database plan
