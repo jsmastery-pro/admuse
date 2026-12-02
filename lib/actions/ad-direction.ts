@@ -9,11 +9,121 @@
  * Only server modules import this file; the browser sends only the user's words.
  * It has no imports, so `node --test` can load it directly.
  *
- * One rule: a key always makes the same words (apart from the brief). So never edit a
- * direction or a frame in place. Add a new frame or a new direction with the next
- * version (`studio-v3`), point `ORDER` at it, and leave the old entries alone: saved
- * rows name them, and the headline plan reads `headlineSpace(key)` for those rows.
+ * One rule: a key fixes the template; its inputs are the brief and, from plan 14, the
+ * product insight. So never edit a direction or a frame in place. Add a new frame or a
+ * new direction with the next version, point `ORDER` at it, and leave the old entries
+ * alone: saved rows name them, and the headline plan reads `headlineSpace(key)` for them.
+ * Both inputs end up inside the saved prompt, so one row still explains every image.
  */
+
+/* Product insight (plan 14): what Cloudinary AI Vision saw in the photo. `lib/cloudinary/vision.ts`
+   validates the answer's shape; `cleanInsight` below decides which words may reach a prompt. */
+
+export const INSIGHT_CATEGORIES = [
+  "beauty",
+  "fashion",
+  "footwear",
+  "food-drink",
+  "electronics",
+  "home",
+  "jewellery",
+  "sport",
+  "toys",
+  "other",
+] as const;
+
+export type InsightCategory = (typeof INSIGHT_CATEGORIES)[number];
+
+/** The insight as the vision model answered, before cleaning. */
+export type RawInsight = {
+  product: string;
+  category: string;
+  colours: string[];
+  materials: string[];
+  lifestyleSetting: string;
+  backdropColour: string;
+  ideas: string[];
+};
+
+/** The insight after `cleanInsight`: only short, plain words that are safe in a prompt. */
+export type ProductInsight = {
+  product: string;
+  category: InsightCategory;
+  colours: string[];
+  materials: string[];
+  lifestyleSetting: string;
+  backdropColour: string;
+  ideas: string[];
+};
+
+/**
+ * Words we never let into a prompt from the insight. Plan 08: the image model *draws*
+ * words like these ("keep the label" gave a sneaker a tag reading "Keep"; "studio" drew a
+ * light on a stand). A field containing one is dropped, not edited.
+ */
+const FORBIDDEN_INSIGHT = /\b(text|texts|label|labels|labelled|logo|logos|word|words|letter|letters|lettering|sign|signs|signage|brand|brands|branded|branding|caption|captions|writing|written|print|printed|typography|font|keep|studio|watermark)\b/i;
+
+/** One field, tidied: letters, digits, spaces and ' , . - only, cut at a word boundary. "" if unusable. */
+export function insightWords(value: string, max: number): string {
+  const words = value
+    .replace(/\[(\d+)\]/g, " ")
+    .replace(/[^\p{L}\p{N} ',.-]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^[,.'-]+|[,.'-]+$/g, "")
+    .trim();
+  if (!words || FORBIDDEN_INSIGHT.test(words)) return "";
+  if (words.length <= max) return words;
+  const cut = words.slice(0, max + 1);
+  const space = cut.lastIndexOf(" ");
+  return (space > 0 ? cut.slice(0, space) : words.slice(0, max)).replace(/[,.'-]+$/, "").trim();
+}
+
+/** Limits per field. The longest insight still fits a 500-character brief under `SENT_PROMPT_MAX`. */
+export const INSIGHT_LIMITS = {
+  product: 80,
+  item: 24,
+  items: 4,
+  lifestyleSetting: 120,
+  backdropColour: 40,
+  idea: 32,
+  ideas: 3,
+} as const;
+
+function cleanList(values: string[], max: number, count: number): string[] {
+  const out: string[] = [];
+  for (const value of values) {
+    const words = insightWords(value, max);
+    if (words && !out.some((seen) => seen.toLowerCase() === words.toLowerCase())) out.push(words);
+    if (out.length === count) break;
+  }
+  return out;
+}
+
+/**
+ * Decide what of the vision answer may reach a prompt. Null when the product itself
+ * can't be named safely: then Generate uses the plain `-v2` directions.
+ */
+export function cleanInsight(raw: RawInsight): ProductInsight | null {
+  const product = insightWords(raw.product, INSIGHT_LIMITS.product);
+  if (!product) return null;
+  const category = (INSIGHT_CATEGORIES as readonly string[]).includes(raw.category) ? (raw.category as InsightCategory) : "other";
+  return {
+    product,
+    category,
+    colours: cleanList(raw.colours, INSIGHT_LIMITS.item, INSIGHT_LIMITS.items),
+    materials: cleanList(raw.materials, INSIGHT_LIMITS.item, INSIGHT_LIMITS.items),
+    lifestyleSetting: insightWords(raw.lifestyleSetting, INSIGHT_LIMITS.lifestyleSetting),
+    backdropColour: insightWords(raw.backdropColour, INSIGHT_LIMITS.backdropColour),
+    ideas: cleanList(raw.ideas, INSIGHT_LIMITS.idea, INSIGHT_LIMITS.ideas),
+  };
+}
+
+/** "amber", "amber and gold", "amber, gold and black". */
+function listWords(items: string[]): string {
+  if (items.length <= 1) return items[0] ?? "";
+  return `${items.slice(0, -1).join(", ")} and ${items[items.length - 1]}`;
+}
 
 /** Where an ad keeps calm, empty space for the headline added later. */
 export type HeadlineSpace = "top" | "left";
@@ -31,7 +141,7 @@ export type Direction = {
   headlineSpace: HeadlineSpace;
 };
 
-type FrameParts = { brief: string; direction: Direction; space: string };
+type FrameParts = { brief: string; direction: Direction; space: string; insight?: ProductInsight };
 
 /**
  * The lines around a direction. Never edited once used.
@@ -64,6 +174,23 @@ const FRAMES = {
     "Finish: photorealistic premium commercial product photography, true-to-life colour, crisp focus on the product.",
     "The image is clean: no writing, lettering, captions, logos, badges or watermarks are added anywhere, on the product or around it.",
   ],
+  // Frame 3 (plan 14): frame 2, naming the product and its colours and materials from the insight.
+  3: ({ brief, direction, space, insight }: FrameParts) => {
+    if (!insight) throw new Error("frame 3 needs a product insight");
+    const colours = insight.colours.length ? ` (${listWords(insight.colours)})` : "";
+    const materials = insight.materials.length ? ` (${listWords(insight.materials)})` : "";
+    return [
+      `Advertising photograph of the product in [1]: ${insight.product}.`,
+      `Brief: ${brief}.`,
+      `Product: the ${insight.product} must look identical to [1]: same shape, proportions, colours${colours}, materials${materials} and markings, nothing added to it.`,
+      `Scene: ${direction.scene}; where the brief names a setting, mood, season or props, follow the brief instead.`,
+      `Lighting: ${direction.lighting}.`,
+      `Camera: ${direction.camera}.`,
+      `Composition: the whole product in frame with room on every side, ${direction.placement}; ${space} is calm and empty, kept free for a headline.`,
+      "Finish: photorealistic premium commercial product photography, true-to-life colour, crisp focus on the product.",
+      "The image is clean: no writing, lettering, captions, logos, badges or watermarks are added anywhere, on the product or around it.",
+    ];
+  },
 } as const;
 
 type FrameVersion = keyof typeof FRAMES;
@@ -122,6 +249,27 @@ export const DIRECTIONS: Record<string, Direction> = {
   "lifestyle-v2": { key: "lifestyle-v2", frame: 2, ...LIFESTYLE },
   "bold-colour-v2": { key: "bold-colour-v2", frame: 2, ...BOLD_COLOUR },
   "low-key-v2": { key: "low-key-v2", frame: 2, ...LOW_KEY },
+
+  // v3 (plan 14): frame 3, with the insight filled into {placeholders} (see `fillInsight`).
+  "studio-v3": {
+    key: "studio-v3",
+    frame: 3,
+    ...STUDIO,
+    scene: "a seamless plain paper backdrop in a soft colour that complements its {colours}, curving into a smooth matching surface; no lights, stands or equipment in view",
+  },
+  "lifestyle-v3": { key: "lifestyle-v3", frame: 3, ...LIFESTYLE, scene: "{lifestyleSetting}, with a few relevant props" },
+  "bold-colour-v3": {
+    key: "bold-colour-v3",
+    frame: 3,
+    ...BOLD_COLOUR,
+    scene: "a bold, saturated {backdropColour} backdrop and surface that contrasts with the product",
+  },
+  "low-key-v3": {
+    key: "low-key-v3",
+    frame: 3,
+    ...LOW_KEY,
+    lighting: "low-key light with a rim light tracing the edges of its {materials}",
+  },
 };
 
 /**
@@ -129,6 +277,8 @@ export const DIRECTIONS: Record<string, Direction> = {
  * most different from each other, because Free makes 2 variations.
  */
 const ORDER = ["studio-v2", "lifestyle-v2", "bold-colour-v2", "low-key-v2"] as const;
+/** The same order when the photo has an insight (plan 14). */
+const ORDER_WITH_INSIGHT = ["studio-v3", "lifestyle-v3", "bold-colour-v3", "low-key-v3"] as const;
 
 /** Most variations one Generate can ask for. */
 export const MAX_VARIATIONS = ORDER.length;
@@ -144,12 +294,36 @@ const SPACE_WORDS: Record<HeadlineSpace, string> = {
   left: "the left 40 % of the frame",
 };
 
-/** The direction for variation `n`, counting from 1. Deterministic: a retry gets the same one. */
-export function directionFor(variation: number): Direction {
+/**
+ * The direction for variation `n`, counting from 1: `-v3` when the photo has an insight,
+ * `-v2` otherwise. Deterministic: a retry gets the same one.
+ */
+export function directionFor(variation: number, withInsight = false): Direction {
   if (!Number.isInteger(variation) || variation < 1 || variation > MAX_VARIATIONS) {
     throw new Error(`variation must be 1 to ${MAX_VARIATIONS}`);
   }
-  return DIRECTIONS[ORDER[variation - 1]];
+  return DIRECTIONS[(withInsight ? ORDER_WITH_INSIGHT : ORDER)[variation - 1]];
+}
+
+/** What each placeholder becomes when the insight has nothing for it. */
+const INSIGHT_FALLBACKS = {
+  colours: "colours",
+  materials: "materials",
+  lifestyleSetting: LIFESTYLE.scene,
+  backdropColour: "solid colour",
+} as const;
+
+/** A `-v3` direction with the insight's words in its {placeholders}. */
+function fillInsight(direction: Direction, insight: ProductInsight): Direction {
+  const values: Record<keyof typeof INSIGHT_FALLBACKS, string> = {
+    colours: listWords(insight.colours) || INSIGHT_FALLBACKS.colours,
+    materials: listWords(insight.materials) || INSIGHT_FALLBACKS.materials,
+    lifestyleSetting: insight.lifestyleSetting || INSIGHT_FALLBACKS.lifestyleSetting,
+    backdropColour: insight.backdropColour || INSIGHT_FALLBACKS.backdropColour,
+  };
+  const fill = (text: string) =>
+    text.replace(/\{(colours|materials|lifestyleSetting|backdropColour)\}/g, (_, name: keyof typeof values) => values[name]);
+  return { ...direction, scene: fill(direction.scene), lighting: fill(direction.lighting) };
 }
 
 /** Where a saved ad kept its headline space, or null for a key we don't know (or none). */
@@ -174,11 +348,14 @@ export function cleanBrief(userWords: string): string {
  * photo. The brief sits near the start (models weigh early text more) and wins over the
  * direction's scene. Headlines are a free overlay later, so the image must carry no text.
  */
-export function adPrompt(userWords: string, direction: Direction): string {
+export function adPrompt(userWords: string, direction: Direction, insight?: ProductInsight | null): string {
   const brief = cleanBrief(userWords);
   if (!brief) throw new Error("the brief is empty");
   const space = SPACE_WORDS[direction.headlineSpace];
-  const prompt = FRAMES[direction.frame]({ brief, direction, space }).join("\n");
+  const usesInsight = direction.frame === 3;
+  if (usesInsight && !insight) throw new Error(`${direction.key} needs a product insight`);
+  const filled = usesInsight && insight ? fillInsight(direction, insight) : direction;
+  const prompt = FRAMES[direction.frame]({ brief, direction: filled, space, insight: insight ?? undefined }).join("\n");
   if (prompt.length > SENT_PROMPT_MAX) throw new Error(`prompt is over ${SENT_PROMPT_MAX} characters`);
   return prompt;
 }
