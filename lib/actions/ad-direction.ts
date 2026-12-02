@@ -105,7 +105,7 @@ function cleanList(values: string[], max: number, count: number): string[] {
  * can't be named safely: then Generate uses the plain `-v2` directions.
  */
 export function cleanInsight(raw: RawInsight): ProductInsight | null {
-  const product = insightWords(raw.product, INSIGHT_LIMITS.product);
+  const product = sentenceCase(insightWords(raw.product, INSIGHT_LIMITS.product));
   if (!product) return null;
   const category = (INSIGHT_CATEGORIES as readonly string[]).includes(raw.category) ? (raw.category as InsightCategory) : "other";
   return {
@@ -113,10 +113,18 @@ export function cleanInsight(raw: RawInsight): ProductInsight | null {
     category,
     colours: cleanList(raw.colours, INSIGHT_LIMITS.item, INSIGHT_LIMITS.items),
     materials: cleanList(raw.materials, INSIGHT_LIMITS.item, INSIGHT_LIMITS.items),
-    lifestyleSetting: insightWords(raw.lifestyleSetting, INSIGHT_LIMITS.lifestyleSetting),
+    lifestyleSetting: sentenceCase(insightWords(raw.lifestyleSetting, INSIGHT_LIMITS.lifestyleSetting)),
     backdropColour: insightWords(raw.backdropColour, INSIGHT_LIMITS.backdropColour),
     ideas: cleanList(raw.ideas, INSIGHT_LIMITS.idea, INSIGHT_LIMITS.ideas),
   };
+}
+
+/**
+ * "Pink glass bottle" → "pink glass bottle": these words sit mid-sentence in a prompt
+ * (plan 14's real check read "the Pink glass perfume bottle"). An acronym ("LED lamp") stays.
+ */
+function sentenceCase(words: string): string {
+  return /^\p{Lu}(?!\p{Lu})/u.test(words) ? words[0].toLowerCase() + words.slice(1) : words;
 }
 
 /** "amber", "amber and gold", "amber, gold and black". */
