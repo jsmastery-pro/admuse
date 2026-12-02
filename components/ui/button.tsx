@@ -9,6 +9,8 @@ const VARIANTS = {
   action: "border-yellow bg-yellow text-ink not-disabled:hover:brightness-95",
   /** Ink outline: everything else. */
   secondary: "border-ink bg-transparent text-ink not-disabled:hover:bg-sand",
+  /** Red: an action that destroys data (Delete account, plan 13). */
+  danger: "border-danger bg-danger text-cream not-disabled:hover:brightness-95",
   /** Soft mint, no outline: low-emphasis actions. */
   ghost: "border-mint-soft bg-mint-soft text-ink not-disabled:hover:bg-mint",
 } as const;
@@ -23,6 +25,10 @@ const SIZES = {
   sm: `${LABEL} px-4`,
   /** 56 px, sentence case in the body face: the sign-in and sign-up pages' buttons (plan 04). */
   xl: "h-14 px-8 font-sans text-lead font-medium",
+  /** 48 px, sentence case: the profile page's main buttons, Manage Plan and Edit Profile (plan 13). */
+  lg: "h-12 px-7 font-sans text-md font-medium",
+  /** 36 px, sentence case: an action at the end of a settings row, like Change (plan 13). */
+  field: "h-9 px-5 font-sans text-body font-medium",
 } as const;
 
 export type ButtonSize = keyof typeof SIZES;

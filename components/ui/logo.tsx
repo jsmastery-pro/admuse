@@ -2,6 +2,8 @@ import { cx } from "@/lib/cx";
 
 type LogoProps = {
   withWordmark?: boolean;
+  /** The mark's colour: teal on cream, or cream over a photo (the profile card, plan 13). */
+  tone?: "teal" | "cream";
   className?: string;
 };
 
@@ -9,12 +11,12 @@ type LogoProps = {
  * The AdMuse mark: a dot, then two leaves (rounded at top-left and bottom-right),
  * traced from the sign-in and sign-up designs (plan 04). Optionally followed by the wordmark.
  */
-export function Logo({ withWordmark = true, className }: LogoProps) {
+export function Logo({ withWordmark = true, tone = "teal", className }: LogoProps) {
   return (
     <span className={cx("inline-flex items-center gap-4", className)}>
       <svg
         viewBox="0 0 66 30"
-        className="h-7 w-auto text-teal-bright"
+        className={cx("h-7 w-auto", tone === "teal" ? "text-teal-bright" : "text-cream")}
         aria-hidden={withWordmark}
         aria-label={withWordmark ? undefined : "AdMuse"}
         role="img"

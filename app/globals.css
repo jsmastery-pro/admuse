@@ -50,6 +50,9 @@
   --text-display--line-height: 1.05;
   --text-h1: 48px;
   --text-h1--line-height: 1.1;
+  /* A large number or name in a profile panel (plan 13): "428", "Sujata Gunale". */
+  --text-stat: 36px;
+  --text-stat--line-height: 1.1;
   --text-h2: 24px;
   --text-h2--line-height: 1.2;
   --text-logo: 28px;

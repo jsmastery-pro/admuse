@@ -12,7 +12,7 @@
  * declared before Tailwind's utilities in app/globals.css.
  */
 import type { ComponentProps } from "react";
-import type { ClerkProvider, UserButton } from "@clerk/nextjs";
+import type { ClerkProvider, UserButton, UserProfile } from "@clerk/nextjs";
 import { cx } from "@/lib/cx";
 import { focusRing } from "@/components/ui/styles";
 
@@ -43,6 +43,21 @@ export const providerAppearance = {
 } satisfies ProviderProps["appearance"];
 
 type UserButtonAppearance = ComponentProps<typeof UserButton>["appearance"];
+type UserProfileAppearance = ComponentProps<typeof UserProfile>["appearance"];
+
+/**
+ * Clerk's account screens embedded on /profile/settings (plan 13): full width inside our
+ * frame, our panel border instead of Clerk's shadow. Clerk's own "Delete account" section
+ * is hidden: deletion goes through our button, which removes our data first.
+ */
+export const userProfileAppearance = {
+  elements: {
+    rootBox: "w-full",
+    cardBox: "w-full max-w-none rounded-panel border border-line shadow-none",
+    navbar: "border-line-soft",
+    profileSection__danger: "hidden",
+  },
+} satisfies UserProfileAppearance;
 
 const popover = {
   userButtonPopoverCard: "rounded-panel border border-line bg-cream shadow-none",

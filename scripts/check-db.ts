@@ -22,6 +22,7 @@ import { queueEdit, saveHeadline, selectAd } from "@/lib/data/edits";
 import { queueFill } from "@/lib/data/renditions";
 import { getDownload } from "@/lib/data/downloads";
 import { entitlementsFrom, historySince } from "@/lib/entitlements";
+import { monthlyHistory } from "@/lib/data/history";
 
 type Tx = Prisma.TransactionClient;
 
@@ -922,6 +923,38 @@ async function history() {
   }
 }
 
+/** Plan & Billing's month list (plan 13): per UTC month, and only the caller's rows. */
+async function monthlyRows() {
+  const user = `check_months_${randomUUID()}`;
+  const other = `check_months_other_${randomUUID()}`;
+  try {
+    await prisma.user.createMany({ data: [{ id: user }, { id: other }] });
+    await prisma.usageMonth.createMany({
+      data: [
+        { userId: user, month: MONTH, used: 3 },
+        { userId: other, month: MONTH, used: 99 },
+        { userId: other, month: LAST_MONTH, used: 50 },
+      ],
+    });
+    // A chat last month with no usage, and one this month.
+    await prisma.chat.createMany({
+      data: [
+        { userId: user, title: "Last month", createdAt: new Date(LAST_MONTH.getTime() + 86_400_000) },
+        { userId: user, title: "This month" },
+        { userId: other, title: "Theirs" },
+      ],
+    });
+    const rows = await monthlyHistory(user);
+    const shape = rows.map((r) => `${r.month.toISOString().slice(0, 7)}:${r.used}/${r.chats}`).join(", ");
+    const expected = `${MONTH.toISOString().slice(0, 7)}:3/1, ${LAST_MONTH.toISOString().slice(0, 7)}:0/1`;
+    report(shape === expected, "Monthly history counts only the caller's months, newest first", shape);
+    const stranger = await monthlyHistory(`check_${randomUUID()}`);
+    report(stranger.length === 0, "A new account has no history", `${stranger.length} rows`);
+  } finally {
+    await prisma.user.deleteMany({ where: { id: { in: [user, other] } } });
+  }
+}
+
 async function main() {
   await refusals();
   await cascade();
@@ -932,6 +965,7 @@ async function main() {
   await fills();
   await ownership();
   await history();
+  await monthlyRows();
   console.log(failures === 0 ? "\nAll checks passed." : `\n${failures} check(s) failed.`);
   process.exitCode = failures === 0 ? 0 : 1;
 }

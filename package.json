@@ -10,7 +10,7 @@
     "typecheck": "tsc --noEmit",
     "check:auth": "node scripts/check-auth.mjs",
     "prebuild": "node scripts/check-auth.mjs",
-    "test": "node --import tsx --test lib/validation.test.mjs lib/actions/ad-direction.test.mjs lib/data/labels.test.mjs lib/plans.test.mjs lib/entitlements.test.mjs",
+    "test": "node --import tsx --test lib/validation.test.mjs lib/actions/ad-direction.test.mjs lib/data/labels.test.mjs lib/plans.test.mjs lib/entitlements.test.mjs lib/plan-dates.test.mjs",
     "postinstall": "prisma generate",
     "check:db": "tsx scripts/check-db.ts",
     "check:uploads": "tsx scripts/check-uploads.ts",

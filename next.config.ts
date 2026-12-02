@@ -9,7 +9,8 @@ const nextConfig: NextConfig = {
   images: {
     // PLACEHOLDER photos: the design-system page (plan 01) and the seeded dev chats (lib/data/placeholders.ts).
     // Remove when Cloudinary serves every image.
-    remotePatterns: [new URL("https://images.unsplash.com/**")],
+    // img.clerk.com: profile photos from Clerk (plan 13).
+    remotePatterns: [new URL("https://images.unsplash.com/**"), new URL("https://img.clerk.com/**")],
   },
   turbopack: {
     rules: {
