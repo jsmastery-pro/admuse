@@ -39,7 +39,8 @@ const recentLabel = "font-display text-sm font-medium uppercase tracking-label t
  */
 export default function StudioLayout({ children }: LayoutProps<"/">) {
   return (
-    <>
+    // On desktop the studio fills the window; its panels scroll inside.
+    <div className="mx-auto flex w-full max-w-360 flex-1 flex-col gap-6 p-4 md:p-6 xl:h-dvh xl:flex-none">
       <SiteHeader active="studio" />
       <div className="grid gap-4 xl:min-h-0 xl:flex-1 xl:grid-cols-[19rem_1fr] xl:grid-rows-[minmax(0,1fr)]">
         <StudioPanel label="Chats" className="hidden xl:block" innerClassName="flex flex-col">
@@ -79,6 +80,6 @@ export default function StudioLayout({ children }: LayoutProps<"/">) {
 
         {children}
       </div>
-    </>
+    </div>
   );
 }

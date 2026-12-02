@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowRight, Bell, Box, MessageCircle, Tag, UserRound, Zap } from "lucide-react";
+import { ArrowRight, Bell, Box, MessageCircle, Tag, Zap } from "lucide-react";
 import { cx } from "@/lib/cx";
 import { Logo } from "./logo";
 import { focusRing } from "./styles";
@@ -7,8 +7,8 @@ import { focusRing } from "./styles";
 const LINKS = [
   { key: "studio", href: "/", label: "Chat Studio", icon: MessageCircle },
   { key: "pricing", href: "/pricing", label: "Pricing", icon: Zap },
-  { key: "profile", href: "/profile", label: "Profile", icon: UserRound },
 ] as const;
+// Profile is reached from the account menu, as the profile design draws it (plan 13).
 
 /** For signed-out visitors (sign-in, sign-up): the two places they can go, as drawn. */
 const PUBLIC_LINKS = [
@@ -21,7 +21,7 @@ export type HeaderSection = (typeof LINKS)[number]["key"];
 type AppHeaderProps = {
   /** `app` for signed-in screens; `public` for sign-in and sign-up. */
   variant?: "app" | "public";
-  /** Which link is the current page. */
+  /** Which link is the current page; none on profile pages. */
   active?: HeaderSection;
   /** Right side: the usage pill and, below 1280 px, the account menu. */
   actions?: React.ReactNode;
@@ -75,11 +75,18 @@ export function AppHeader({ variant = "app", active, actions, className }: AppHe
       </nav>
 
       {actions && <div className="flex items-center gap-2 md:gap-8">{actions}</div>}
-      {variant === "public" && (
-        // Drawn in the signed-out design. There are no notifications in v1, so it's an
-        // icon, not a button: hidden from screen readers and promising no action (plan 04).
-        <Bell aria-hidden className="size-6 text-ink md:size-7" strokeWidth={1.75} />
-      )}
+      {variant === "public" && <DecorativeBell />}
     </header>
+  );
+}
+
+/**
+ * The bell drawn on sign-in, sign-up (plan 04) and profile (plan 13). There are no
+ * notifications in v1, so it's an icon, not a button: hidden from screen readers and
+ * promising no action.
+ */
+export function DecorativeBell() {
+  return (
+    <Bell aria-hidden className="size-6 shrink-0 text-ink md:size-7" strokeWidth={1.75} />
   );
 }

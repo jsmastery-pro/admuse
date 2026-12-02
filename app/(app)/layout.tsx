@@ -1,12 +1,15 @@
 import { ForgetOnClose } from "@/components/auth/forget-on-close";
 
-/** Every signed-in screen: header, then the page. On desktop it fills the window. */
+/**
+ * Every signed-in screen. Each section's layout draws its own page frame: the studio
+ * fills the window from 1280 px, profile scrolls (plan 13).
+ */
 export default function AppLayout({ children }: LayoutProps<"/">) {
   return (
-    <div className="mx-auto flex w-full max-w-360 flex-1 flex-col gap-6 p-4 md:p-6 xl:h-dvh xl:flex-none">
+    <>
       {/* Remember me unchecked: sign out once the browser has been closed (plan 04). */}
       <ForgetOnClose />
       {children}
-    </div>
+    </>
   );
 }

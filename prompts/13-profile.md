@@ -114,7 +114,7 @@ A signed-in user opens their account from the avatar menu and lands on **My Prof
 
 ## Steps
 
-- [ ] 1. Header: remove the Profile link; the account menu gets a **Profile** item (`UserButton.MenuItems` → `UserButton.Link`); `active` becomes optional; move `xl:h-dvh` into the studio layout. (check: lint, typecheck; studio still fills the window at 1440; the menu shows Profile.)
+- [x] 1. Header: remove the Profile link; the account menu gets a **Profile** item (`UserButton.MenuItems` → `UserButton.Link`); `active` becomes optional; move `xl:h-dvh` into the studio layout. (check: lint, typecheck; studio still fills the window at 1440; the menu shows Profile.)
 - [ ] 2. `NavItem` `size` prop; `components/profile/` (left column, identity, plan panel, usage panel, account panel, skeletons, placeholder photo); `app/(app)/profile/{layout,page}.tsx`; `img.clerk.com` in `next.config.ts`. (check: build; `/profile` at 1440 and 390 against the design, Free and Pro.)
 - [ ] 3. `lib/clerk/billing.ts`: the subscription read with a timeout and zod; next billing date, "Pro until" and Free reset date as pure functions with `node --test` cases. (check: `npm test`.)
 - [ ] 4. `/profile/billing`: plan panel plus monthly history (`lib/data/history.ts`, scoped by `userId`). (check: `check:db` case: another user's months never appear; screenshots.)
