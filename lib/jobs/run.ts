@@ -10,7 +10,7 @@
  *                    then read the prompt saved with the job (plan 08); none → fail
  *   2. start         [network] one Cloudinary request, never repeated (a repeat bills again)
  *   3. saveTask      remember the task id
- *   4. check         [network] every 2 s until 90 s after the claim
+ *   4. check         [network] every 2 s until 150 s after the claim
  *   5. finalize      [network] make the image private and read its real size
  *   6. complete      running → succeeded + the result Asset, or fail (with refund)
  *
@@ -23,13 +23,20 @@ import { EDITS } from "@/lib/actions/edit";
 import { FILL_ENGINE } from "@/lib/actions/fill";
 import { checkEffect, effectUrl, storeEffect } from "@/lib/cloudinary/effects";
 import { checkTask, finalizeResult, resultPublicId, startGeneration } from "@/lib/cloudinary/generation";
+import { editUsesOriginal } from "@/lib/actions/ad-direction";
 import type { GenerationAction } from "@/lib/generated/prisma/client";
 import { claim, complete, fail, saveTask } from "./transitions";
 
 const TICK_MS = 2_000;
 /** Looking for a file by public id uses the rate-limited Admin API, so less often. */
 const FIND_EVERY_MS = 10_000;
-const DEADLINE_MS = 90_000;
+/**
+ * Plan 16: 150 s (was 90). GPT Image 2.5 at 2K, with up to two reference images, is slower
+ * than plan 07's economy model, and a result that lands after the deadline is still billed
+ * by Cloudinary while the job is refunded and the image lost. Vercel's function limit (300 s)
+ * leaves room for the finalize step.
+ */
+const DEADLINE_MS = 150_000;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -59,6 +66,12 @@ async function run(userId: string, jobId: string, tag: string): Promise<void> {
       action: true,
       prompt: true,
       sourceAsset: { select: { cloudinaryAssetId: true, publicId: true } },
+      // The chat's product photo: an Edit sends it as [2] so the product stays the real one (plan 16).
+      chat: {
+        select: {
+          assets: { where: { kind: "upload" }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], take: 1, select: { cloudinaryAssetId: true } },
+        },
+      },
     },
   });
   // Plan 08: send only what was saved when the job was queued. A job queued before the
@@ -78,11 +91,12 @@ async function run(userId: string, jobId: string, tag: string): Promise<void> {
     return;
   }
 
-  const start = await startGeneration({
-    publicId,
-    referenceAssetId: job.sourceAsset.cloudinaryAssetId,
-    prompt: job.prompt,
-  });
+  // [1] is always the source. An Edit whose saved prompt names [2] also gets the original
+  // product photo (or, if a chat somehow has none, its source again, so [2] still exists).
+  const source = job.sourceAsset.cloudinaryAssetId;
+  const original = job.chat.assets[0]?.cloudinaryAssetId ?? source;
+  const references = job.action === "edit" && editUsesOriginal(job.prompt) ? [source, original] : [source];
+  const start = await startGeneration({ publicId, referenceAssetIds: references, prompt: job.prompt });
   if (start.kind === "refused") {
     console.warn(tag, start.reason);
     await fail(userId, jobId, start.reason);

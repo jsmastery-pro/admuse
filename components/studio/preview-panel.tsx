@@ -35,7 +35,7 @@ type PreviewPanelProps = {
   extending: boolean;
   /** Why the last Extend press was refused, if it was. */
   extendError: string | null;
-  /** What to say when there's nothing to show yet, e.g. "Generating 2 ads · about 30 s". */
+  /** What to say when there's nothing to show yet, e.g. "Generating 2 ads · about a minute". */
   emptyText: string;
 };
 

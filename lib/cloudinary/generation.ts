@@ -125,11 +125,24 @@ function refusal(status: number, body: unknown): string {
   return [category, code, `(HTTP ${status})`].filter(Boolean).join(" ");
 }
 
+/**
+ * The image model, pinned (plan 16, the user's choice): GPT Image 2.5 Flare, the edit
+ * version the `image_to_image` endpoint takes. Cloudinary describes it as "fast,
+ * high-quality general-purpose generation, with natural lighting, rich textures, complex
+ * layouts". It costs about 8 Image Generation credits an image (plan 07's measurement,
+ * when auto picked it), about 4x economy_fast, and ignores `seed`.
+ */
+export const IMAGE_MODEL = "gpt-image-2.5-flare-edit";
+
 export type StartInput = {
   /** `resultPublicId(generationId)`. */
   publicId: string;
-  /** The product photo's Cloudinary `asset_id` (the API checks we may read it). */
-  referenceAssetId: string;
+  /**
+   * Cloudinary `asset_id`s of the reference images, in prompt order: [1] first. A Generate
+   * sends the product photo; an Edit sends the version being edited, then the original
+   * product photo as [2] (plan 16). At most 4 (the model's limit).
+   */
+  referenceAssetIds: string[];
   /** The full prompt saved on the job (`lib/actions/ad-direction.ts`), sent unchanged. */
   prompt: string;
 };
@@ -147,12 +160,15 @@ export type StartResult =
  * start to the same public id bills again (AGENTS.md gotcha).
  */
 export async function startGeneration(input: StartInput): Promise<StartResult> {
+  if (input.referenceAssetIds.length < 1 || input.referenceAssetIds.length > 4) {
+    return { kind: "refused", reason: "refused: 1 to 4 reference images" };
+  }
   const body = {
     prompt: input.prompt,
-    reference_images: [{ source_type: "managed_asset", asset_id: input.referenceAssetId }],
-    // Plan 07 (user's choice): Cloudinary picks the model, cost first, never one that usually
-    // takes over 30 s. balanced_fast picked gpt-image-2.5-flare-edit at about 8 credits an image.
-    model: { mode: "auto", preference: "economy_fast" },
+    reference_images: input.referenceAssetIds.map((assetId) => ({ source_type: "managed_asset", asset_id: assetId })),
+    // Plan 16 (user's choice): pinned, instead of plan 07's auto economy_fast (flux-2-flash),
+    // which drew garbled text, invented props and redrew the product.
+    model: { id: IMAGE_MODEL },
     // 3:4 is the closest supported ratio to our default 4:5; 2K keeps 1080 px crops sharp.
     image_size: { aspect_ratio: "3:4", resolution: "2K" },
     format: "png",

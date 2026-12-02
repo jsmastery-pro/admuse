@@ -336,7 +336,87 @@ function fillInsight(direction: Direction, insight: ProductInsight): Direction {
 
 /** Where a saved ad kept its headline space, or null for a key we don't know (or none). */
 export function headlineSpace(key: string | null): HeadlineSpace | null {
+  if (key === CREATIVE_KEY) return "top";
   return key && Object.hasOwn(DIRECTIONS, key) ? DIRECTIONS[key].headlineSpace : null;
+}
+
+/* Creative ads (Generate, from plan 16): no fixed looks. The image model is briefed as an art
+   director that invents one concept per ad and designs the whole ad, type included. We fix
+   only what must never vary: the exact product, legible correctly spelled type, no invented
+   claims. Same rule as above: once used, this text is never edited; a change is creative-v2. */
+
+/** The key saved on every Generate job made with the creative brief. */
+export const CREATIVE_KEY = "creative-v1";
+
+/**
+ * Ways into an idea, not looks: each ad in a round starts from a different one, so the ads
+ * differ, and the model invents the concept itself. The brief always comes first.
+ * Append only (saved prompts quote them); order matters for `creativeAngles`.
+ */
+export const CREATIVE_ANGLES = [
+  "a surprising visual metaphor for what the product does or how it makes people feel",
+  "a bold editorial still life, art-directed like a fashion magazine spread",
+  "a cinematic scene that tells a small story with the product at its heart",
+  "a playful change of scale, with the product giant or tiny in its world",
+  "a dynamic moment frozen in time that shows the product's benefit in action",
+  "a graphic, colour-blocked composition with strong shapes and a striking palette",
+  "a luxurious sculptural set with dramatic light and rich materials",
+  "a surreal, dreamlike setting that still looks photographic",
+  "the product in a vivid real place where the people who love it spend their time",
+  "a minimal, confident layout built on one bold idea and generous negative space",
+  "a world built from the product's ingredients, materials, origin or sound",
+  "high-energy pop culture attitude: saturated colour, motion and confidence",
+] as const;
+
+/**
+ * The angles for one press of Generate: `count` different ones, shuffled by the press key.
+ * The same press (a retry) gets the same angles; a new press gets a new mix.
+ */
+export function creativeAngles(idempotencyKey: string, count: number): string[] {
+  if (!Number.isInteger(count) || count < 1 || count > CREATIVE_ANGLES.length) {
+    throw new Error(`count must be 1 to ${CREATIVE_ANGLES.length}`);
+  }
+  const hex = idempotencyKey.replace(/[^0-9a-f]/gi, "");
+  if (hex.length < 8) throw new Error("the key has too few hex digits");
+  // A small deterministic generator (mulberry32) seeded from the key.
+  let state = Number.parseInt(hex.slice(-8), 16) >>> 0;
+  const next = () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const pool = [...CREATIVE_ANGLES];
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(next() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  return pool.slice(0, count);
+}
+
+/**
+ * The full Generate prompt for one ad (`creative-v1`). `[1]` is the product photo. With a
+ * product insight (plan 14) the product is named, which helps the model keep it exact.
+ */
+export function creativePrompt(userWords: string, angle: string, insight?: ProductInsight | null): string {
+  const brief = cleanBrief(userWords);
+  if (!brief) throw new Error("the brief is empty");
+  const product = insight ? `the ${insight.product} shown in [1]` : "the product shown in [1]";
+  const colours = insight?.colours.length ? `, colours (${listWords(insight.colours)})` : ", colours";
+  const materials = insight?.materials.length ? `, materials (${listWords(insight.materials)})` : ", materials";
+  const prompt = [
+    `Create a finished, original print advertisement for ${product}.`,
+    `Client brief: ${brief}.`,
+    "Act as the art director of a top creative agency: invent one strong, specific concept for this product and this brief, then execute it as a polished, award-worthy ad.",
+    `Starting point for this ad's idea: ${angle}. The brief comes first; use the starting point only to shape how the idea is expressed.`,
+    "It must look like real high-end advertising, never a plain product photo on an empty background: a designed scene with depth, purposeful props or elements, a considered colour palette, expressive lighting and a strong composition, with the product as the clear hero.",
+    `Product: use the exact product from [1], with the same shape, proportions${colours}${materials}, details and markings; do not redesign, recolour, add to or distort it. Show it whole, sharp and beautifully lit, at a size that dominates the ad.`,
+    "Typography: design a short, compelling headline of two to five words, and if it helps one short supporting line, into the layout the way a professional ad would, in clean, legible type that is spelled perfectly. Write the words for this product and brief only; no prices, numbers, specifications, certifications, brand names or logos unless they are in the brief or already on the product in [1].",
+    "Finish: photorealistic, premium, richly detailed, magazine-quality, in portrait format.",
+  ].join("\n");
+  if (prompt.length > SENT_PROMPT_MAX) throw new Error(`prompt is over ${SENT_PROMPT_MAX} characters`);
+  return prompt;
 }
 
 /**
@@ -372,23 +452,48 @@ export function adPrompt(userWords: string, direction: Direction, insight?: Prod
    a frame or format, once used, is never edited; a change gets a new version. */
 
 /**
- * Edit's frame, version 1 (`image_to_image`, with the version being edited as [1]).
- * Plan 08's lesson: describe the clean image we want; never say "keep", "label" or "text",
- * which the model has drawn.
+ * Edit's frames (`image_to_image`). Never edited once used; `EDIT_FRAME` picks the current one.
+ *
+ * Version 1 (plan 09), the version being edited as [1]. Plan 08's lesson for the economy
+ * model: describe the clean image; never say "keep", "label" or "text".
+ *
+ * Version 2 (plan 16), for gpt-image-2.5: the version being edited as [1] and the original
+ * product photo as [2], so a chain of edits can't drift the product away from the real one.
+ * Version 1 forbade all text, which contradicted requests like "add a headline" and made the
+ * model write gibberish; version 2 designs requested words properly and adds none otherwise.
  */
-const EDIT_FRAME_V1 = (change: string) =>
-  [
-    "Edit of the advertising photograph in [1].",
-    `Change: ${change}.`,
-    "Change only what is asked; the product, its shape, colours and markings, the scene, lighting, camera and framing stay exactly as they are in [1].",
-    "The image is clean: no writing, lettering, captions, logos, badges or watermarks are added anywhere.",
-  ].join("\n");
+const EDIT_FRAMES = {
+  1: (change: string) =>
+    [
+      "Edit of the advertising photograph in [1].",
+      `Change: ${change}.`,
+      "Change only what is asked; the product, its shape, colours and markings, the scene, lighting, camera and framing stay exactly as they are in [1].",
+      "The image is clean: no writing, lettering, captions, logos, badges or watermarks are added anywhere.",
+    ],
+  2: (change: string) =>
+    [
+      "Edit the advertisement in [1].",
+      `Requested change: ${change}.`,
+      "Make that change fully and with the same art direction and quality as a top agency would; keep everything the request doesn't touch as it is in [1].",
+      "Product: it must stay exactly the product shown in [2], the original product photo, with the same shape, proportions, colours, materials, details and markings; use [2] to keep it accurate, never redesign or distort it.",
+      "Typography: if the request asks for words, a headline or a poster, design the type into the layout professionally, in clean legible type spelled perfectly, using the exact words given or short fitting copy; never add prices, numbers, specifications or brand names that weren't asked for. If it doesn't ask for words, add no new text.",
+      "Finish: photorealistic, premium, richly detailed, same portrait format as [1].",
+    ],
+} as const;
+
+/** The edit frame new Edit jobs use. Its prompt needs the original product photo as [2]. */
+export const EDIT_FRAME = 2 satisfies keyof typeof EDIT_FRAMES;
+
+/** Does this saved Edit prompt refer to the original product photo as [2]? */
+export function editUsesOriginal(prompt: string): boolean {
+  return prompt.includes("[2]");
+}
 
 /** The full prompt for one Edit. Saved on the job, sent unchanged. */
 export function editPrompt(userWords: string): string {
   const change = cleanBrief(userWords);
   if (!change) throw new Error("the edit is empty");
-  const prompt = EDIT_FRAME_V1(change);
+  const prompt = EDIT_FRAMES[EDIT_FRAME](change).join("\n");
   if (prompt.length > SENT_PROMPT_MAX) throw new Error(`prompt is over ${SENT_PROMPT_MAX} characters`);
   return prompt;
 }

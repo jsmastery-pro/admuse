@@ -33,13 +33,13 @@ export function statusLine(list: Ad[], action: AdAction = "generate"): string {
 
   if (action !== "generate") {
     // An edit makes one new version.
-    if (running > 0) return `${WORKING[action]} · about 30 s`;
+    if (running > 0) return `${WORKING[action]} · about a minute`;
     if (queued > 0) return "Waiting to start";
     if (failed > 0 && succeeded === 0) return `The ${NOUN[action]} failed · ${notCharged}`;
     return "Here's the new version.";
   }
 
-  if (running > 0) return `Generating ${ads(running + queued)} · about 30 s`;
+  if (running > 0) return `Generating ${ads(running + queued)} · about a minute`;
   if (queued > 0) return `Waiting to start · ${ads(queued)}`;
   if (failed > 0 && succeeded === 0) return `${failed === 1 ? "The ad" : `All ${failed} ads`} failed · ${notCharged}`;
   if (failed > 0) return `Here ${succeeded === 1 ? "is" : "are"} ${ads(succeeded)}. ${failed} failed · ${notCharged}`;

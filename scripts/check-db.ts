@@ -17,7 +17,7 @@ import { prisma } from "@/lib/prisma";
 import { createChatWithPhoto, getChat, getMessageAds, listChats } from "@/lib/data/chats";
 import { claim, complete, fail, saveTask } from "@/lib/jobs/transitions";
 import { runJob } from "@/lib/jobs/run";
-import { adPrompt, cleanInsight, directionFor, editPrompt, fillRequest, seedFor, SENT_PROMPT_MAX } from "@/lib/actions/ad-direction";
+import { CREATIVE_KEY, cleanInsight, creativeAngles, creativePrompt, editPrompt, fillRequest, seedFor, SENT_PROMPT_MAX } from "@/lib/actions/ad-direction";
 import { queueEdit, saveHeadline, selectAd } from "@/lib/data/edits";
 import { queueFill } from "@/lib/data/renditions";
 import { getDownload } from "@/lib/data/downloads";
@@ -525,21 +525,19 @@ async function prompts() {
     const first = await createChatWithPhoto(user, input);
     if (!first.ok) throw new Error(`createChatWithPhoto: ${JSON.stringify(first)}`);
     const jobs = await saved();
-    const expected = jobs.map((_, i) => adPrompt(words, directionFor(i + 1)));
+    // Plan 16: the creative brief, one angle per job from this press's key.
+    const angles = creativeAngles(input.idempotencyKey, 4);
+    const expected = angles.map((angle) => creativePrompt(words, angle));
     report(
-      jobs.length === 4 && jobs.every((job, i) => job.prompt === expected[i] && job.direction === directionFor(i + 1).key),
-      "Each job saves the exact prompt for its variation's direction",
+      jobs.length === 4 && jobs.every((job, i) => job.prompt === expected[i] && job.direction === CREATIVE_KEY),
+      "Each job saves the exact creative prompt for its angle",
       jobs.map((job) => `${job.idempotencyKey.split(":")[1]}=${job.direction} (${job.prompt?.length} chars)`).join(", "),
     );
+    report(new Set(jobs.map((job) => job.prompt)).size === 4, "Four variations get four different prompts", "4 distinct");
     report(
-      new Set(jobs.map((job) => job.prompt)).size === 4 && new Set(jobs.map((job) => job.direction)).size === 4,
-      "Four variations get four different prompts and directions",
-      "4 distinct",
-    );
-    report(
-      jobs.every((job) => job.prompt?.startsWith("Advertising photograph of the product in [1].") && job.prompt.includes("Brief: summer perfume ad.")),
-      "Every prompt starts with the frame and carries the user's words, tidied",
-      "Brief: summer perfume ad.",
+      jobs.every((job) => job.prompt?.startsWith("Create a finished, original print advertisement for the product shown in [1].") && job.prompt.includes("Client brief: summer perfume ad.")),
+      "Every prompt starts with the creative brief and carries the user's words, tidied",
+      "Client brief: summer perfume ad.",
     );
 
     await createChatWithPhoto(user, input);
@@ -992,17 +990,16 @@ async function insightPrompts() {
       orderBy: { idempotencyKey: "asc" },
       select: { direction: true, prompt: true },
     });
+    const angles = creativeAngles(input.idempotencyKey, 2);
     report(
-      jobs.map((j) => j.direction).join(",") === "studio-v3,lifestyle-v3" &&
-        jobs.every((j, i) => j.prompt === adPrompt("summer", directionFor(i + 1, true), insight)),
-      "With an insight, jobs save -v3 prompts built from it",
+      jobs.every((j, i) => j.direction === CREATIVE_KEY && j.prompt === creativePrompt("summer", angles[i], insight)),
+      "With an insight, jobs save creative prompts built from it",
       jobs.map((j) => j.direction).join(", "),
     );
     report(
-      jobs.every((j) => j.prompt?.includes("amber glass perfume bottle with a gold cap")) &&
-        jobs[1]?.prompt?.includes("a sunlit marble bathroom vanity") === true,
-      "The prompts name the product and use the insight's setting",
-      "product and setting present",
+      jobs.every((j) => j.prompt?.includes("amber glass perfume bottle with a gold cap") && j.prompt.includes("(amber and gold)")),
+      "The prompts name the product and its colours",
+      "product and colours present",
     );
     await createChatWithPhoto(user, { ...input, photo: { ...input.photo, insight: null } });
     const again = await prisma.generation.findMany({ where: { userId: user }, orderBy: { idempotencyKey: "asc" }, select: { direction: true, prompt: true } });
