@@ -119,7 +119,7 @@ A signed-in user opens their account from the avatar menu and lands on **My Prof
 - [x] 3. `lib/clerk/billing.ts`: the subscription read with a timeout and zod; next billing date, "Pro until" and Free reset date as pure functions with `node --test` cases. (check: `npm test`.)
 - [x] 4. `/profile/billing`: plan panel plus monthly history (`lib/data/history.ts`, scoped by `userId`). (check: `check:db` case: another user's months never appear; screenshots.)
 - [x] 5. `/profile/settings/[[...rest]]`: Clerk `<UserProfile routing="path" path="/profile/settings">` themed from `appearance.ts`, Clerk's own delete section hidden. (check: name edit and the security page render at 1440/390; nothing over-wide.)
-- [ ] 6. Delete account: `lib/data/account.ts` (`tombstoneUser`, `listUserFiles`, `purgeUser`), `lib/cloudinary/delete.ts`, the action and the confirm form. `scripts/check-delete.ts` (`npm run check:delete`). (check: below.)
+- [x] 6. Delete account: `lib/data/account.ts` (`tombstoneUser`, `listUserFiles`, `purgeUser`), `lib/cloudinary/delete.ts`, the action and the confirm form. `scripts/check-delete.ts` (`npm run check:delete`). (check: below.)
 - [ ] 7. End to end and close-out: seed account (Free) and a test Pro via the test card, then cancel it as in plan 12; delete a throwaway user through the UI. Then `docs/data-model.md` §6/§7, `prompts/README.md`, and the AGENTS.md proposals.
 
 ## Files

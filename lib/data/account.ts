@@ -18,10 +18,10 @@ export type TombstoneResult = { ok: true } | { ok: false; reason: "jobs_running"
  */
 export async function tombstoneUser(userId: string): Promise<TombstoneResult> {
   return prisma.$transaction(async (tx) => {
-    // Lock the user's row first, so a Generate committing now either finishes before us
-    // (and we see its jobs) or waits and then sees the tombstone.
+    // A Generate committing at the same moment can still add jobs after this count, but
+    // they never start: `claim()` refuses a tombstoned user (lib/jobs/transitions.ts), so
+    // no file appears after the purge, and the purge deletes their rows.
     await tx.user.upsert({ where: { id: userId }, create: { id: userId }, update: {} });
-    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
     const live = await tx.generation.count({ where: { userId, status: { in: ["queued", "running"] } } });
     if (live > 0) return { ok: false, reason: "jobs_running" } as const;
     await tx.user.updateMany({ where: { id: userId, deletedAt: null }, data: { deletedAt: new Date() } });
