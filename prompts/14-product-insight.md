@@ -1,6 +1,6 @@
 # 14 · Product insight (Cloudinary AI Vision)
 
-Status: approved
+Status: done
 
 <!-- review → approved → done, or dropped. Only the user approves. -->
 
@@ -152,4 +152,37 @@ A user drops a product photo. Within a few seconds the studio says what it sees 
 
 ## Result
 
+Shipped:
+- `lib/cloudinary/vision.ts`: `describeProduct` by `asset_id`, zod, 20 s timeout. `ensureInsight` caches the result in the photo's context (`admuse_insight`, `{"v":1,…}`) and pauses vision for 10 min after a 401 or 403. `readInsight` re-cleans the cached value.
+- `confirmUpload` returns the cached insight. The new `describePhoto` action runs right after an upload. `createChat` uses the insight, or makes one best-effort call, then falls back to `-v2`.
+- Frame 3 and the `-v3` directions in `lib/actions/ad-direction.ts`, with `cleanInsight` dropping fields that contain words the model would draw.
+- The studio shows "Reading your photo…", then "Looks like: …" and three idea pills that fill or extend the prompt. New placeholder: "A couple of words: mood, place, season…".
+- `npm run probe:vision`.
+
+How it differed from the plan, and why:
+- **Sentence case.** The first real read began with a capital letter ("the Pink glass perfume bottle" in the middle of a prompt), so `cleanInsight` now lowers the first letter of the product and the setting unless the word is an acronym ("LED desk lamp" stays).
+- **Token count.** `limits.usage.count` isn't in the answer. The per-request number is `limits.addons_quota[].used_by_request` (about 120 tokens a call), so the log shows the remaining quota instead.
+- **No separate fallback run.** The fallback is covered three ways: two real 403 answers (add-on off) that returned null at no cost; `check:db`'s existing `-v2` case with no insight; and the new case where a repeat press without the insight leaves the saved `-v3` prompts unchanged.
+
+Verified:
+- `npm test` (58), lint, typecheck, build (`check:auth`: 8 actions, 2 routes), `check:db` (81 ✅, including three insight cases).
+- `probe:vision`: an `authenticated` upload is read by `asset_id` in 7.8 s, the insight is cached and read back identical, and the call cost 121 of 100,000 monthly tokens.
+- Browser, production build, 1440 px:
+  - Uploading plan 08's perfume photo showed "Looks like: Pink glass perfume bottle with a square shape and silver bow accent" and the ideas Romantic spring morning, Elegant vanity display and Chic gift idea, about 15 s after picking the photo.
+  - Generate with the brief "summer" made one vision call in total (Generate reused the cache) and saved `studio-v3` and `lifestyle-v3` prompts naming the product, "colours (pink, silver and clear), materials (glass and metal)" and the setting "a luxurious white marble vanity table with soft morning sunlight".
+- At 390 px, the sneaker photo showed "burgundy canvas sneaker with white rubber sole and side stripe" and the ideas Urban street style, Skate culture and Autumn vibes, with no sideways scroll. Tapping two ideas made the prompt "autumn vibes, skate culture".
+
+Real check, 2 generations (about 4 Image Generation credits; 14 → 18 of 50) and 3 AI Vision calls (370 tokens):
+
+| Ad | Plan 08 (`-v2`, "summer perfume ad") | Plan 14 (`-v3`, "summer") |
+|---|---|---|
+| Studio | all black, marked succeeded | **all black again**, marked succeeded |
+| Lifestyle | warm window light, generic room, small print garbled | the vision's own setting (sunlit marble vanity, mirror, side light); bottle, bow, cap and label shape kept; no added text |
+
+What holds: with a one-word brief, the lifestyle ad lands in a scene chosen for this product, the product is kept, and nothing is drawn from the forbidden words. What doesn't: the studio direction on this photo returned an all-black image both times, and the user was charged for it. That's a provider failure, not a prompt one: the follow-up is to detect an all-black result and fail and refund it.
+
+One prompt that would have done this in one pass: *"Plan 14: after upload, call Cloudinary AI Vision `ai_vision_general` by asset_id (it works on authenticated assets, about 120 tokens, 8 s) with a JSON-Schema prompt; zod it, drop any field with text/label/logo/brand/studio words, sentence-case it, cache it in the photo's context, show 'Looks like' plus 3 idea pills. Generate builds new `-v3` directions from it (product, colours, materials, setting, backdrop) and falls back to `-v2` with no insight. 2 generations."*
+
 ## What we learned
+
+Understand once and store the answer with the thing it describes: the insight lives on the photo, so the studio, Generate and any retry read it for free, and a failure simply means today's prompts. Model output that feeds another model is still untrusted input, so it is validated and filtered like user text before it reaches a prompt. And a better prompt can't fix a provider that returns a black image as a success; that needs a check on the result.
