@@ -17,7 +17,7 @@ import { prisma } from "@/lib/prisma";
 import { createChatWithPhoto, getChat, getMessageAds, listChats } from "@/lib/data/chats";
 import { claim, complete, fail, saveTask } from "@/lib/jobs/transitions";
 import { runJob } from "@/lib/jobs/run";
-import { adPrompt, directionFor, editPrompt, fillRequest, seedFor, SENT_PROMPT_MAX } from "@/lib/actions/ad-direction";
+import { adPrompt, cleanInsight, directionFor, editPrompt, fillRequest, seedFor, SENT_PROMPT_MAX } from "@/lib/actions/ad-direction";
 import { queueEdit, saveHeadline, selectAd } from "@/lib/data/edits";
 import { queueFill } from "@/lib/data/renditions";
 import { getDownload } from "@/lib/data/downloads";
@@ -955,12 +955,70 @@ async function monthlyRows() {
   }
 }
 
+/** Plan 14: a photo with a product insight saves -v3 prompts that name it; a repeat changes nothing. */
+async function insightPrompts() {
+  console.log("\nInsight prompts (plan 14):");
+  const user = `check_insight_${randomUUID()}`;
+  const id = randomUUID();
+  const insight = cleanInsight({
+    product: "amber glass perfume bottle with a gold cap",
+    category: "beauty",
+    colours: ["amber", "gold"],
+    materials: ["glass"],
+    lifestyleSetting: "a sunlit marble bathroom vanity",
+    backdropColour: "deep coral",
+    ideas: ["Summer beach", "Evening luxury", "Fresh botanical"],
+  });
+  const input = {
+    photo: {
+      publicId: `users/${user}/uploads/${id}`,
+      cloudinaryAssetId: `check-${id}`,
+      format: "jpg" as const,
+      bytes: 1000,
+      width: 100,
+      height: 100,
+      insight,
+    },
+    prompt: "summer",
+    variations: 2,
+    idempotencyKey: randomUUID(),
+    limit: NO_LIMIT,
+  };
+  try {
+    const first = await createChatWithPhoto(user, input);
+    if (!first.ok) throw new Error(`createChatWithPhoto: ${JSON.stringify(first)}`);
+    const jobs = await prisma.generation.findMany({
+      where: { userId: user },
+      orderBy: { idempotencyKey: "asc" },
+      select: { direction: true, prompt: true },
+    });
+    report(
+      jobs.map((j) => j.direction).join(",") === "studio-v3,lifestyle-v3" &&
+        jobs.every((j, i) => j.prompt === adPrompt("summer", directionFor(i + 1, true), insight)),
+      "With an insight, jobs save -v3 prompts built from it",
+      jobs.map((j) => j.direction).join(", "),
+    );
+    report(
+      jobs.every((j) => j.prompt?.includes("amber glass perfume bottle with a gold cap")) &&
+        jobs[1]?.prompt?.includes("a sunlit marble bathroom vanity") === true,
+      "The prompts name the product and use the insight's setting",
+      "product and setting present",
+    );
+    await createChatWithPhoto(user, { ...input, photo: { ...input.photo, insight: null } });
+    const again = await prisma.generation.findMany({ where: { userId: user }, orderBy: { idempotencyKey: "asc" }, select: { direction: true, prompt: true } });
+    report(JSON.stringify(again) === JSON.stringify(jobs), "A repeat press (even without the insight) changes no saved prompt", `${again.length} jobs`);
+  } finally {
+    await prisma.user.deleteMany({ where: { id: user } });
+  }
+}
+
 async function main() {
   await refusals();
   await cascade();
   await newChats();
   await jobs();
   await prompts();
+  await insightPrompts();
   await edits();
   await fills();
   await ownership();

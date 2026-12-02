@@ -267,12 +267,14 @@ export async function createChatWithPhoto(userId: string, input: NewChat): Promi
       const month = monthOf(new Date());
       const cost = variations * GENERATE_COST_PER_VARIATION;
       if (!(await charge(tx, userId, month, cost, limit))) throw new OverLimit();
+      // Plan 14: with a product insight the -v3 directions name the product; without, -v2.
+      const insight = photo.insight ?? null;
       const jobs = await tx.generation.createManyAndReturn({
         data: Array.from({ length: variations }, (_, i) => ({
           // Plan 08: the exact prompt this job will send, saved before it is sent.
           // Variation n gets direction n, so the ads look different.
-          direction: directionFor(i + 1).key,
-          prompt: adPrompt(prompt, directionFor(i + 1)),
+          direction: directionFor(i + 1, insight !== null).key,
+          prompt: adPrompt(prompt, directionFor(i + 1, insight !== null), insight),
           chatId: chat.id,
           userId,
           messageId: message.id,

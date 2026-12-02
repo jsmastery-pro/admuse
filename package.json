@@ -17,6 +17,7 @@
     "check:billing": "tsx scripts/check-billing.ts",
     "check:credits": "tsx scripts/check-credits.ts",
     "check:delete": "tsx scripts/check-delete.ts",
+    "probe:vision": "tsx scripts/probe-vision.ts",
     "setup:cloudinary": "tsx scripts/setup-cloudinary.ts",
     "check:provider": "tsx scripts/check-provider.ts",
     "try:prompt": "tsx scripts/try-prompt.ts",

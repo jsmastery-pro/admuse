@@ -16,6 +16,7 @@ import { after } from "next/server";
 import { z } from "zod";
 import { getEntitlements, requireUserId } from "@/lib/auth";
 import { confirmUpload, signUpload, type SignedUpload } from "@/lib/cloudinary/uploads";
+import { ensureInsight } from "@/lib/cloudinary/vision";
 import { createChatWithPhoto } from "@/lib/data/chats";
 import { queueEdit, saveHeadline, selectAd as saveSelection } from "@/lib/data/edits";
 import { queueFill } from "@/lib/data/renditions";
@@ -33,6 +34,27 @@ import { cleanBrief } from "@/lib/actions/ad-direction";
 export async function startUpload(): Promise<SignedUpload> {
   const userId = await requireUserId();
   return signUpload(userId);
+}
+
+const DescribeInput = z.object({ publicId: z.string().min(1).max(255) });
+
+/** What the studio shows about a photo: what it is, and three one-tap brief ideas. */
+export type PhotoInsightView = { product: string; ideas: string[] };
+
+/**
+ * Read the caller's freshly uploaded photo with Cloudinary AI Vision (plan 14), once:
+ * the answer is cached on the photo, so a repeat (or Generate later) makes no new call.
+ * `confirmUpload` refuses another user's id before any network call (invariant 1).
+ * Any failure returns null and the studio simply shows nothing extra.
+ */
+export async function describePhoto(input: z.input<typeof DescribeInput>): Promise<{ insight: PhotoInsightView | null }> {
+  const userId = await requireUserId();
+  const parsed = DescribeInput.safeParse(input);
+  if (!parsed.success) return { insight: null };
+  const confirmed = await confirmUpload(userId, parsed.data.publicId);
+  if (!confirmed.ok) return { insight: null };
+  const insight = await ensureInsight(confirmed.photo);
+  return { insight: insight && { product: insight.product, ideas: insight.ideas } };
 }
 
 const CreateChatInput = z.object({
@@ -83,9 +105,12 @@ export async function createChat(input: z.input<typeof CreateChatInput>): Promis
   // Ask Cloudinary, not the browser: is this the caller's private photo, and what is it?
   const confirmed = await confirmUpload(userId, publicId);
   if (!confirmed.ok) return { error: PROBLEMS[confirmed.reason] };
+  // Plan 14: what the photo shows, cached by describePhoto; if it isn't there yet, one
+  // best-effort call now [network, before the transaction]. Never a reason to fail.
+  const photo = { ...confirmed.photo, insight: await ensureInsight(confirmed.photo) };
 
   const saved = await createChatWithPhoto(userId, {
-    photo: confirmed.photo,
+    photo,
     prompt,
     variations,
     idempotencyKey,

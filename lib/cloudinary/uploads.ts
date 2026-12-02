@@ -16,7 +16,9 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { UPLOAD_MAX_BYTES } from "@/lib/validation";
+import type { ProductInsight } from "@/lib/actions/ad-direction";
 import { credentials, describe, httpCode, sdk, withTimeout } from "./client";
+import { readInsight } from "./vision";
 
 /**
  * This account's folder mode (read with the Admin API: "fixed"). In fixed mode the
@@ -80,6 +82,8 @@ const StoredPhoto = z.object({
   bytes: z.number().int().positive().max(UPLOAD_MAX_BYTES),
   width: z.number().int().positive(),
   height: z.number().int().positive(),
+  /** Context metadata; holds the cached product insight (plan 14), re-validated by `readInsight`. */
+  context: z.unknown().optional(),
 });
 
 /** A photo Cloudinary confirmed, with the facts we store on its Asset row. */
@@ -90,6 +94,8 @@ export type ConfirmedPhoto = {
   bytes: number;
   width: number;
   height: number;
+  /** What AI Vision saw, if it was cached on the photo (plan 14). Not stored in our database. */
+  insight?: ProductInsight | null;
 };
 
 export type ConfirmResult =
@@ -107,7 +113,7 @@ export async function confirmUpload(userId: string, publicId: string): Promise<C
   let answer: unknown;
   try {
     answer = await withTimeout(
-      sdk().api.resource(publicId, { resource_type: "image", type: "authenticated" }),
+      sdk().api.resource(publicId, { resource_type: "image", type: "authenticated", context: true }),
       ADMIN_TIMEOUT_MS,
       "Admin API resource",
     );
@@ -121,8 +127,11 @@ export async function confirmUpload(userId: string, publicId: string): Promise<C
   const stored = StoredPhoto.safeParse(answer);
   if (!stored.success || stored.data.public_id !== publicId) return { ok: false, reason: "invalid" };
 
-  const { asset_id, format, bytes, width, height } = stored.data;
-  return { ok: true, photo: { publicId, cloudinaryAssetId: asset_id, format, bytes, width, height } };
+  const { asset_id, format, bytes, width, height, context } = stored.data;
+  return {
+    ok: true,
+    photo: { publicId, cloudinaryAssetId: asset_id, format, bytes, width, height, insight: readInsight(context) },
+  };
 }
 
 /** The account's folder mode, as Cloudinary reports it (for `check:uploads`). */
