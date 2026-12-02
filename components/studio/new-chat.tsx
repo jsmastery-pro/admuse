@@ -9,13 +9,14 @@ import { IconButton } from "@/components/ui/icon-button";
 import { thinScrollbar } from "@/components/ui/styles";
 import { Tag } from "@/components/ui/tag";
 import type { Usage } from "@/lib/data/types";
-import { createChat } from "@/app/(app)/(studio)/actions";
+import { createChat, describePhoto } from "@/app/(app)/(studio)/actions";
 import { checkPrompt, checkUpload } from "@/lib/validation";
 import { Composer } from "./composer";
 import { StudioPanel } from "./studio-panel";
 import { UploadDrop, type ChosenPhoto } from "./upload-drop";
 import { uploadPhoto } from "./upload-photo";
 import { CostLine } from "./cost-line";
+import { PhotoInsight, type InsightState } from "./photo-insight";
 
 /**
  * The empty studio: product photo, how many variations, the prompt, Generate.
@@ -31,10 +32,14 @@ export function NewChat({ usage }: { usage: Usage }) {
   const [prompt, setPrompt] = useState("");
   const [promptError, setPromptError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // What AI Vision saw in the photo (plan 14). Only the current photo's answer is kept.
+  const [insight, setInsight] = useState<InsightState>({ status: "idle" });
   const [saving, startSaving] = useTransition();
   const fileInput = useRef<HTMLInputElement>(null);
   // The photo being uploaded now. A result for any other file (replaced meanwhile) is ignored.
   const uploading = useRef<File | null>(null);
+  // The photo on screen now, so a late describe answer for a replaced photo is ignored.
+  const current = useRef<File | null>(null);
   // One key per press of Generate, kept for retries until the photo or prompt changes (invariant 3).
   const idempotencyKey = useRef<string | null>(null);
 
@@ -50,8 +55,10 @@ export function NewChat({ usage }: { usage: Usage }) {
 
   function pick(file: File | null) {
     setNotice(null);
+    setInsight({ status: "idle" });
     idempotencyKey.current = null;
     uploading.current = null;
+    current.current = file;
     if (!file) {
       setPhoto(null);
       setPhotoError(null);
@@ -64,7 +71,10 @@ export function NewChat({ usage }: { usage: Usage }) {
     setPhoto({ file, previewUrl: URL.createObjectURL(file), status: "uploading", publicId: null });
     uploading.current = file;
     uploadPhoto(file).then(
-      (publicId) => finishUpload(file, { status: "ready", publicId }),
+      (publicId) => {
+        finishUpload(file, { status: "ready", publicId });
+        readPhoto(file, publicId);
+      },
       (error: unknown) => {
         console.error("[upload]", error);
         finishUpload(file, { status: "failed", publicId: null });
@@ -76,6 +86,30 @@ export function NewChat({ usage }: { usage: Usage }) {
     if (uploading.current !== file) return; // replaced or removed meanwhile
     uploading.current = null;
     setPhoto((current) => (current?.file === file ? { ...current, ...result } : current));
+  }
+
+  /** Ask the server what the photo shows. Best effort: on any failure nothing is shown. */
+  function readPhoto(file: File, publicId: string) {
+    if (current.current !== file) return;
+    setInsight({ status: "reading" });
+    describePhoto({ publicId }).then(
+      ({ insight: read }) => {
+        if (current.current !== file) return; // replaced meanwhile
+        setInsight(read ? { status: "read", insight: read } : { status: "idle" });
+      },
+      (error: unknown) => {
+        console.error("[describe]", error);
+        if (current.current === file) setInsight({ status: "idle" });
+      },
+    );
+  }
+
+  /** An idea fills an empty prompt, or is added to the end of what's typed. */
+  function addIdea(idea: string) {
+    const typed = prompt.trim().replace(/[,.\s]+$/, "");
+    if (typed.toLowerCase().includes(idea.toLowerCase())) return;
+    changePrompt(typed ? `${typed}, ${idea}` : idea);
+    setPromptError(null);
   }
 
   function changePrompt(next: string) {
@@ -133,6 +167,8 @@ export function NewChat({ usage }: { usage: Usage }) {
           className="min-h-64 xl:min-h-56 xl:shrink-0 xl:grow"
         />
 
+        <PhotoInsight state={insight} onIdea={addIdea} disabled={saving} />
+
         <div className="flex flex-wrap items-center gap-3">
           <span className="font-display text-sm font-medium uppercase tracking-label">Variations</span>
           <ChoicePills
@@ -156,7 +192,7 @@ export function NewChat({ usage }: { usage: Usage }) {
           prompt={prompt}
           onPromptChange={changePrompt}
           error={promptError}
-          placeholder="Describe the ad: mood, light, setting…"
+          placeholder="A couple of words: mood, place, season…"
           leading={
             <IconButton icon={Plus} label="Add a product photo" bordered={false} onClick={() => fileInput.current?.click()} />
           }
