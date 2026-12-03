@@ -24,7 +24,7 @@
 import "dotenv/config";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createInterface } from "node:readline/promises";
-import { CREATIVE_KEY, creativeAngles, creativePrompt } from "@/lib/actions/ad-direction";
+import { CREATIVE_KEY, creativePrompts } from "@/lib/actions/ad-direction";
 import { credentials, describe, sdk, withTimeout } from "@/lib/cloudinary/client";
 import { finalizeResult, resultPublicId } from "@/lib/cloudinary/generation";
 import { queueEdit, saveHeadline } from "@/lib/data/edits";
@@ -84,7 +84,7 @@ async function queueJob(userId: string, photo: { publicId: string; assetId: stri
       idempotencyKey: randomUUID(),
       // Plan 08: the runner sends only the prompt saved on the job, as the app saves it.
       direction: CREATIVE_KEY,
-      prompt: creativePrompt(PROMPT, creativeAngles(randomUUID(), 1)[0]),
+      prompt: creativePrompts(PROMPT, randomUUID(), 1)[0],
     },
   });
 }

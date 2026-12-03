@@ -13,7 +13,7 @@ import { prisma } from "@/lib/prisma";
 import { Prisma } from "@/lib/generated/prisma/client";
 import { GENERATE_COST_PER_VARIATION } from "@/lib/actions/generate";
 import { editRequest, type EditAction } from "@/lib/actions/edit";
-import { CREATIVE_KEY, creativeAngles, creativePrompt, usedAngles, type ProductInsight } from "@/lib/actions/ad-direction";
+import { CREATIVE_KEY, creativePrompts, usedAngles, type ProductInsight } from "@/lib/actions/ad-direction";
 import { JOB_ORDER, MESSAGE_ORDER } from "./chats";
 import { PLACEHOLDER_PREFIX } from "./placeholders";
 import { charge, monthOf } from "./usage";
@@ -109,12 +109,12 @@ export async function queueRound(userId: string, input: NewRound): Promise<Queue
       const month = monthOf(new Date());
       if (!(await charge(tx, userId, month, size * GENERATE_COST_PER_VARIATION, limit))) throw new Refused("over_limit");
 
-      const angles = creativeAngles(idempotencyKey, size, used);
+      const prompts = creativePrompts(prompt, idempotencyKey, size, insight, used);
       const jobs = await tx.generation.createManyAndReturn({
-        data: angles.map((angle, i) => ({
+        data: prompts.map((jobPrompt, i) => ({
           // Plan 08: the exact prompt this job will send, saved before it is sent.
           direction: CREATIVE_KEY,
-          prompt: creativePrompt(prompt, angle, insight),
+          prompt: jobPrompt,
           chatId,
           userId,
           messageId: message.id,

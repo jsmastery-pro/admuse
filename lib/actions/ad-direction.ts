@@ -344,17 +344,20 @@ export function headlineSpace(key: string | null): HeadlineSpace | null {
    director that invents one concept per ad and designs the whole ad, type included. We fix
    only what must never vary: the exact product, legible correctly spelled type, no invented
    claims. Same rule as above: once used, a brief's text and its angles are never edited; a
-   change is a new version (creative-v1 in plan 16, creative-v2 in plan 17). */
+   change is a new version (creative-v1 in plan 16, creative-v2 in plan 17, creative-v3 in plan 18). */
 
 /** The key of plan 16's first creative brief. Saved jobs keep it; new jobs use `CREATIVE_KEY`. */
 export const CREATIVE_V1_KEY = "creative-v1";
 
-/** The key saved on every new Generate job: the current creative brief (plan 17). */
-export const CREATIVE_KEY = "creative-v2";
+/** The key of plan 17's creative brief. Saved jobs keep it. */
+export const CREATIVE_V2_KEY = "creative-v2";
+
+/** The key saved on every new Generate job: the current creative brief (plan 18). */
+export const CREATIVE_KEY = "creative-v3";
 
 /** Is this a creative brief's key (any version)? */
 export function isCreativeKey(key: string | null): boolean {
-  return key === CREATIVE_V1_KEY || key === CREATIVE_KEY;
+  return key === CREATIVE_V1_KEY || key === CREATIVE_V2_KEY || key === CREATIVE_KEY;
 }
 
 /** creative-v1's starting points (plan 16). Saved creative-v1 prompts quote them; never edit. */
@@ -374,7 +377,7 @@ export const CREATIVE_ANGLES_V1 = [
 ] as const;
 
 /**
- * creative-v2's creative territories (plan 17): ways into an idea, not looks. Each ad in a
+ * The creative territories (plan 17; creative-v2 and creative-v3): ways into an idea, not looks. Each ad in a
  * round starts from a different one, and the model invents the concept itself; the brief
  * always leads. Named and concrete, so the model reaches for a real advertising technique.
  * Append only (saved prompts quote them); order matters for `creativeAngles`.
@@ -409,15 +412,7 @@ export function creativeAngles(idempotencyKey: string, count: number, used: read
   }
   const hex = idempotencyKey.replace(/[^0-9a-f]/gi, "");
   if (hex.length < 8) throw new Error("the key has too few hex digits");
-  // A small deterministic generator (mulberry32) seeded from the key.
-  let state = Number.parseInt(hex.slice(-8), 16) >>> 0;
-  const next = () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+  const next = seeded(hex.slice(-8));
   const pool: string[] = [...CREATIVE_ANGLES];
   for (let i = pool.length - 1; i > 0; i--) {
     const j = Math.floor(next() * (i + 1));
@@ -433,7 +428,123 @@ export function usedAngles(prompts: readonly (string | null)[]): string[] {
   return CREATIVE_ANGLES.filter((angle) => prompts.some((prompt) => prompt?.includes(angle)));
 }
 
-type CreativeParts = { brief: string; angle: string; product: string; colours: string; materials: string };
+/**
+ * Copy voices (plan 18): each ad in a round gets a different one, so two ads from one press
+ * read differently, not just look different. Append only; order matters for `copyTones`.
+ */
+export const COPY_TONES = [
+  "witty: a clever play on words or a double meaning",
+  "warm: an emotional promise about how it feels to own or use it",
+  "bold and minimal: two or three confident words",
+  "sensory: words you can almost feel, taste, hear or smell",
+  "provocative: a surprising statement or question that makes people look twice",
+  "aspirational: the life or the person the product belongs to",
+] as const;
+
+/** A small deterministic generator (mulberry32) seeded from 8 hex digits. */
+function seeded(hex8: string): () => number {
+  let state = Number.parseInt(hex8, 16) >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = state;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** The copy voices for one press: `count` different ones, shuffled by the key's first digits. */
+export function copyTones(idempotencyKey: string, count: number): string[] {
+  if (!Number.isInteger(count) || count < 1 || count > COPY_TONES.length) throw new Error(`count must be 1 to ${COPY_TONES.length}`);
+  const hex = idempotencyKey.replace(/[^0-9a-f]/gi, "");
+  if (hex.length < 8) throw new Error("the key has too few hex digits");
+  const next = seeded(hex.slice(0, 8));
+  const pool: string[] = [...COPY_TONES];
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(next() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  return pool.slice(0, count);
+}
+
+/** Where an ad runs, read from the brief (plan 18). `any` when it names none, or several kinds. */
+export type Channel = "social" | "print" | "outdoor" | "any";
+
+/**
+ * Platform names, with a format word right after them ("instagram stories"). They say where
+ * the ad runs, never what it shows, so they leave the brief: in the brief they would also
+ * allow the platform's name and logo as copy (the fence allows what the brief says).
+ */
+const PLATFORM = /\b(?:instagram|insta|ig|facebook|fb|tiktok|tik tok|pinterest|linkedin|snapchat|youtube|social media|socials)\b(?:\s+(?:stories|story|posts?|feeds?|reels?|carousels?|shorts|pins?))?/gi;
+const PRINT = /\b(?:posters?|print|printed|magazines?|flyers?|brochures?|newspapers?)\b/i;
+const OUTDOOR = /\b(?:billboards?|outdoor|out of home|bus (?:stops?|shelters?)|subway|metro)\b/i;
+/** Exact words the user put in double quotes (straight or curly): used letter for letter. */
+const QUOTED = /["\u201c\u201d\u201e]([^"\u201c\u201d\u201e]{1,80})["\u201c\u201d\u201e]/g;
+
+export type ReadBrief = { brief: string; channel: Channel; quoted: string[] };
+
+/**
+ * The user's words, read for the creative brief: tidied (`cleanBrief`), platform names taken
+ * out (with the "for", "on" or "and" left dangling), where the ad runs, and any quoted words.
+ * The brief can come back empty ("instagram"): the prompt then finds the idea in the product.
+ */
+export function readBrief(userWords: string): ReadBrief {
+  const tidy = cleanBrief(userWords);
+  const quoted = [...tidy.matchAll(QUOTED)].map((m) => m[1].trim()).filter(Boolean).slice(0, 2);
+  const social = PLATFORM.test(tidy);
+  PLATFORM.lastIndex = 0;
+  const kinds = [social && "social", PRINT.test(tidy) && "print", OUTDOOR.test(tidy) && "outdoor"].filter(Boolean) as Channel[];
+  const MARK = "\u0000";
+  const brief = tidy
+    .replace(PLATFORM, MARK)
+    .replace(new RegExp(`${MARK}(?:\\s*(?:,|/|&|\\+|\\band\\b|\\bor\\b)\\s*${MARK})+`, "g"), MARK)
+    .replace(new RegExp(`\\b(?:for|on|in|across|via|to)\\s+${MARK}`, "gi"), MARK)
+    .replace(new RegExp(`\\b(?:a|an|the|my|our|your)\\s+${MARK}`, "gi"), MARK)
+    .replace(new RegExp(MARK, "g"), "")
+    .replace(/\s+([,.;:!?])/g, "$1")
+    .replace(/([,;:])(?:\s*[,;:])+/g, "$1")
+    .replace(/\s+/g, " ")
+    .replace(/^[\s,;:&/-]+|[\s,;:&/-]+$/g, "")
+    .replace(/^(?:and|or)\s+|\s+(?:and|or|for|on|in|to)$/gi, "")
+    .trim();
+  return { brief: cleanBrief(brief), channel: kinds.length === 1 ? kinds[0] : "any", quoted };
+}
+
+/** What each channel asks of the ad (creative-v3). */
+const CHANNEL_LINES: Record<Channel, string> = {
+  social:
+    "Where it runs: social media feeds, seen on a phone between other posts. Make it scroll-stopping: one bold focal point, strong contrast and colour, very few words in large type that reads at a glance on a small screen.",
+  print: "Where it runs: print (a magazine page or poster), seen up close: rich detail, refined typography and a calm, confident layout.",
+  outdoor:
+    "Where it runs: outdoors (billboards and street posters), seen from far away for a few seconds: the simplest possible idea, a very large product and three words at most.",
+  any: "Where it runs: anywhere from a phone feed to a printed page: bold enough to stop a scroll, refined enough for print.",
+};
+
+/** The insight's category, as words for "it is …" (`other` says nothing). */
+const CATEGORY_WORDS: Partial<Record<InsightCategory, string>> = {
+  beauty: "a beauty product",
+  fashion: "a fashion piece",
+  footwear: "footwear",
+  "food-drink": "food or drink",
+  electronics: "an electronics product",
+  home: "a home product",
+  jewellery: "jewellery",
+  sport: "sports gear",
+  toys: "a toy",
+};
+
+type CreativeParts = {
+  brief: string;
+  angle: string;
+  product: string;
+  colours: string;
+  materials: string;
+  /** From creative-v3: */
+  tone?: string;
+  channel?: Channel;
+  quoted?: string[];
+  category?: string;
+};
 
 /**
  * The creative briefs, by version. Never edited once used; `CREATIVE_FRAME` picks the current one.
@@ -470,28 +581,64 @@ const CREATIVE_FRAMES = {
     "Write only copy for this product and brief: no prices, numbers, specifications, claims, certifications, brand names, logos, web addresses or calls to action unless they are in the brief or already on the product in [1], and no other text anywhere.",
     "Finish: photorealistic and premium, shot like a high-end campaign photograph with precise focus and a refined colour grade, richly detailed, magazine-quality, full-bleed portrait format, with no borders, mock-up frames or watermarks.",
   ],
+  3: ({ brief, angle, product, colours, materials, tone, channel = "any", quoted = [], category }: CreativeParts) => [
+    `Create a finished, original advertisement for ${product}.`,
+    brief ? `Client brief: ${brief}.` : "Client brief: nothing beyond where it runs, so find the idea in the product itself.",
+    CHANNEL_LINES[channel],
+    `Think like a top agency's creative director before anything is drawn: find the single most compelling truth about this product for this brief and its audience (what it does, how it makes people feel, who it is for${category ? `; it is ${category}` : ""}), then turn it into one simple, unexpected visual idea that a viewer gets in two seconds and remembers. One idea, executed boldly and with wit; never generic. If the brief is loose or only names a mood or a platform, the idea still comes from the product.`,
+    `Creative territory for this ad: ${angle}. The brief leads; use the territory to make the idea distinctive.`,
+    "Art direction: a fully designed image, never a plain product shot or a product on an empty background: a deliberate palette that complements the product's colours, lighting with intent, purposeful props and set design that carry the idea, real depth, one clear focal point. Every element earns its place: no clutter, random floating particles, generic bokeh or stock-photo staging.",
+    `Product: the hero is the exact product from [1], with the same shape, proportions${colours}${materials}, details and markings. Do not redesign, recolour, relabel, add to or distort it. Show it whole, sharp, beautifully lit, large and unmistakable, with physically accurate shadows, reflections and contact with its surroundings.`,
+    quoted.length > 0
+      ? `Copy: the headline is exactly "${quoted[0]}", letter for letter${quoted[1] ? `, and the supporting line is exactly "${quoted[1]}"` : ", with at most one short supporting line of your own in the same language"}.`
+      : `Copy: one short headline (two to five words, fewer if where it runs needs it) that lands the idea, never a caption of the picture, and at most one short supporting line, in the language of the brief. Its voice: ${tone ?? "confident and clear"}.`,
+    "Set the type like a senior designer: a typeface that suits the product's personality, strong contrast in size and weight, clear hierarchy, integrated with the image, never covering the product, perfectly spelled and legible at a glance. No prices, discounts, numbers, specifications, claims, certifications, brand names, logos, web addresses, hashtags or calls to action unless they are in the brief or on the product in [1], and no other text anywhere.",
+    "Layout: this image is also cropped to square and to 4:5, so keep the headline, any supporting line and the whole product inside the central square of the portrait frame; let only background reach the top and bottom edges.",
+    "Deliver the artwork itself, flat and full-bleed: never a mockup of a phone, screen, app, post, billboard, magazine or poster in a scene, and no platform logos, icons, usernames, likes or buttons.",
+    "Finish: photorealistic and premium, like a high-end campaign photograph with precise focus and a refined colour grade, richly detailed, portrait format, no borders or watermarks.",
+  ],
 } as const;
 
 /** The creative brief new Generate jobs use (`CREATIVE_KEY`). */
-const CREATIVE_FRAME = 2 satisfies keyof typeof CREATIVE_FRAMES;
+const CREATIVE_FRAME = 3 satisfies keyof typeof CREATIVE_FRAMES;
 
 /**
  * The full Generate prompt for one ad (the current creative brief, `CREATIVE_KEY`). `[1]` is
  * the product photo. With a product insight (plan 14) the product is named, which helps the
- * model keep it exact.
+ * model keep it exact, and its category hints at the audience.
  */
-export function creativePrompt(userWords: string, angle: string, insight?: ProductInsight | null): string {
-  const brief = cleanBrief(userWords);
-  if (!brief) throw new Error("the brief is empty");
+export function creativePrompt(userWords: string, angle: string, tone: string, insight?: ProductInsight | null): string {
+  if (!cleanBrief(userWords)) throw new Error("the brief is empty");
+  const { brief, channel, quoted } = readBrief(userWords);
   const prompt = CREATIVE_FRAMES[CREATIVE_FRAME]({
     brief,
     angle,
+    tone,
+    channel,
+    quoted,
+    category: insight ? CATEGORY_WORDS[insight.category] : undefined,
     product: insight ? `the ${insight.product} shown in [1]` : "the product shown in [1]",
     colours: insight?.colours.length ? `, colours (${listWords(insight.colours)})` : ", colours",
     materials: insight?.materials.length ? `, materials (${listWords(insight.materials)})` : ", materials",
   }).join("\n");
   if (prompt.length > SENT_PROMPT_MAX) throw new Error(`prompt is over ${SENT_PROMPT_MAX} characters`);
   return prompt;
+}
+
+/**
+ * The prompts for one press of Generate: one per ad, each with its own territory (unused ones
+ * first, plan 17) and its own copy voice (plan 18). The same press always gets the same prompts.
+ */
+export function creativePrompts(
+  userWords: string,
+  idempotencyKey: string,
+  count: number,
+  insight?: ProductInsight | null,
+  used: readonly string[] = [],
+): string[] {
+  const angles = creativeAngles(idempotencyKey, count, used);
+  const tones = copyTones(idempotencyKey, count);
+  return angles.map((angle, i) => creativePrompt(userWords, angle, tones[i], insight));
 }
 
 /**

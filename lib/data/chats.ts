@@ -12,7 +12,7 @@ import { prisma } from "@/lib/prisma";
 import { Prisma, type MessageAction } from "@/lib/generated/prisma/client";
 import type { ConfirmedPhoto } from "@/lib/cloudinary/uploads";
 import { GENERATE_COST_PER_VARIATION } from "@/lib/actions/generate";
-import { CREATIVE_KEY, creativeAngles, creativePrompt } from "@/lib/actions/ad-direction";
+import { CREATIVE_KEY, creativePrompts } from "@/lib/actions/ad-direction";
 import { chatTitle } from "@/lib/validation";
 import type { Ad, AdAction, Chat, ChatSummary, Message } from "./types";
 import { altFor, toFormats, toProductPhoto } from "./images";
@@ -271,12 +271,12 @@ export async function createChatWithPhoto(userId: string, input: NewChat): Promi
       // picked from this press's key, so the ads in a round differ and a retry repeats them.
       // Plan 14's insight, when there is one, names the product so the model keeps it exact.
       const insight = photo.insight ?? null;
-      const angles = creativeAngles(idempotencyKey, variations);
+      const prompts = creativePrompts(prompt, idempotencyKey, variations, insight);
       const jobs = await tx.generation.createManyAndReturn({
         data: Array.from({ length: variations }, (_, i) => ({
           // Plan 08: the exact prompt this job will send, saved before it is sent.
           direction: CREATIVE_KEY,
-          prompt: creativePrompt(prompt, angles[i], insight),
+          prompt: prompts[i],
           chatId: chat.id,
           userId,
           messageId: message.id,

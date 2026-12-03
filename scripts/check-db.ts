@@ -17,7 +17,7 @@ import { prisma } from "@/lib/prisma";
 import { createChatWithPhoto, getChat, getMessageAds, listChats } from "@/lib/data/chats";
 import { claim, complete, fail, saveTask } from "@/lib/jobs/transitions";
 import { runJob } from "@/lib/jobs/run";
-import { CREATIVE_KEY, cleanInsight, creativeAngles, creativePrompt, editPrompt, fillRequest, seedFor, SENT_PROMPT_MAX } from "@/lib/actions/ad-direction";
+import { CREATIVE_KEY, cleanInsight, creativePrompts, editPrompt, fillRequest, seedFor, SENT_PROMPT_MAX } from "@/lib/actions/ad-direction";
 import { queueEdit, saveHeadline, selectAd } from "@/lib/data/edits";
 import { queueFill } from "@/lib/data/renditions";
 import { getDownload } from "@/lib/data/downloads";
@@ -526,8 +526,7 @@ async function prompts() {
     if (!first.ok) throw new Error(`createChatWithPhoto: ${JSON.stringify(first)}`);
     const jobs = await saved();
     // Plan 16: the creative brief, one angle per job from this press's key.
-    const angles = creativeAngles(input.idempotencyKey, 4);
-    const expected = angles.map((angle) => creativePrompt(words, angle));
+    const expected = creativePrompts(words, input.idempotencyKey, 4);
     report(
       jobs.length === 4 && jobs.every((job, i) => job.prompt === expected[i] && job.direction === CREATIVE_KEY),
       "Each job saves the exact creative prompt for its angle",
@@ -535,7 +534,7 @@ async function prompts() {
     );
     report(new Set(jobs.map((job) => job.prompt)).size === 4, "Four variations get four different prompts", "4 distinct");
     report(
-      jobs.every((job) => job.prompt?.startsWith("Create a finished, original print advertisement for the product shown in [1]:") && job.prompt.includes("Client brief: summer perfume ad.")),
+      jobs.every((job) => job.prompt?.startsWith("Create a finished, original advertisement for the product shown in [1].") && job.prompt.includes("Client brief: summer perfume ad.")),
       "Every prompt starts with the creative brief and carries the user's words, tidied",
       "Client brief: summer perfume ad.",
     );
@@ -990,9 +989,9 @@ async function insightPrompts() {
       orderBy: { idempotencyKey: "asc" },
       select: { direction: true, prompt: true },
     });
-    const angles = creativeAngles(input.idempotencyKey, 2);
+    const expected = creativePrompts("summer", input.idempotencyKey, 2, insight);
     report(
-      jobs.every((j, i) => j.direction === CREATIVE_KEY && j.prompt === creativePrompt("summer", angles[i], insight)),
+      jobs.every((j, i) => j.direction === CREATIVE_KEY && j.prompt === expected[i]),
       "With an insight, jobs save creative prompts built from it",
       jobs.map((j) => j.direction).join(", "),
     );
