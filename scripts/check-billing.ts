@@ -3,15 +3,15 @@
  *
  * Clerk decides which plan a user is on; `lib/plans.ts` says what each plan means and
  * prints the price on /pricing. That is two places, so this script is the check that
- * keeps them one truth: it reads Clerk's user plans with the Backend API and fails if
- * the price, the features or the checkout plan id drift.
+ * keeps them one truth: it reads Clerk's user and organization plans (plan 19) with the
+ * Backend API and fails if a price, the features or a checkout plan id drift.
  *
  * Read-only. Uses `fetch` with its own timeout (invariant 10) and zod on the answer
  * (invariant 9). Free.
  */
 import "dotenv/config";
 import { z } from "zod";
-import { CLERK_FEATURES, CLERK_PRO_PLAN } from "@/lib/entitlements";
+import { CLERK_FEATURES, CLERK_PRO_PLAN, CLERK_TEAM_PLAN } from "@/lib/entitlements";
 import { PLANS } from "@/lib/plans";
 
 const Plan = z.object({
@@ -31,26 +31,31 @@ function report(ok: boolean, label: string, detail: string) {
   console.log(`${ok ? "✅" : "❌"} ${label} — ${detail}`);
 }
 
-async function userPlans() {
+async function plansFor(payer: "user" | "org") {
   const key = process.env.CLERK_SECRET_KEY;
   if (!key) throw new Error("CLERK_SECRET_KEY is missing from .env");
-  const response = await fetch("https://api.clerk.com/v1/billing/plans?payer_type=user&limit=100", {
+  const response = await fetch(`https://api.clerk.com/v1/billing/plans?payer_type=${payer}&limit=100`, {
     headers: { Authorization: `Bearer ${key}` },
     signal: AbortSignal.timeout(15_000),
   });
   const body = await response.json();
   if (!response.ok) {
-    report(false, "Billing is on", `Clerk answered ${response.status}: ${JSON.stringify(body).slice(0, 200)}`);
+    report(false, `Billing is on for ${payer}s`, `Clerk answered ${response.status}: ${JSON.stringify(body).slice(0, 200)}`);
     return null;
   }
-  report(true, "Billing is on", "Clerk lists user plans");
+  report(true, `Billing is on for ${payer}s`, `Clerk lists ${payer} plans`);
   return PlanList.parse(body).data;
 }
 
 const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
 
 async function main() {
-  const plans = await userPlans();
+  await checkUserPlans();
+  await checkTeamPlans();
+}
+
+async function checkUserPlans() {
+  const plans = await plansFor("user");
   if (!plans) return;
 
   const pro = plans.find((plan) => plan.slug === CLERK_PRO_PLAN);
@@ -74,6 +79,35 @@ async function main() {
   if (free) {
     const leaked = free.features.map((f) => f.slug).filter((slug) => (Object.values(CLERK_FEATURES) as string[]).includes(slug));
     report(leaked.length === 0, "The default plan has no Pro features", leaked.join(", ") || "none");
+  }
+}
+
+/** Plan 19: the Team organization plan, and the free one every new team starts on. */
+async function checkTeamPlans() {
+  const plans = await plansFor("org");
+  if (!plans) return;
+
+  const team = plans.find((plan) => plan.slug === CLERK_TEAM_PLAN);
+  report(Boolean(team), `A "${CLERK_TEAM_PLAN}" organization plan exists`, team ? team.id : `slugs: ${plans.map((p) => p.slug).join(", ")}`);
+  if (team) {
+    const cents = PLANS.team.priceUsd * 100;
+    report(
+      team.fee.amount === cents && team.fee.currency.toLowerCase() === "usd" && team.is_recurring,
+      "Team's price matches lib/plans.ts",
+      `Clerk ${team.fee.amount} ${team.fee.currency} recurring=${team.is_recurring}; lib/plans.ts ${cents} usd monthly`,
+    );
+    const features = team.features.map((f) => f.slug);
+    report(sameSet(features, Object.values(CLERK_FEATURES)), "Team has exactly the paid features", features.join(", ") || "none");
+
+    const envId = process.env.NEXT_PUBLIC_CLERK_TEAM_PLAN_ID;
+    report(envId === team.id, "NEXT_PUBLIC_CLERK_TEAM_PLAN_ID is the team plan", `env ${envId ?? "(missing)"}, Clerk ${team.id}`);
+  }
+
+  const free = plans.find((plan) => plan.is_default);
+  report(Boolean(free) && free!.fee.amount === 0, "A new team starts free", free ? `${free.slug}, ${free.fee.amount}` : "no default plan");
+  if (free) {
+    const leaked = free.features.map((f) => f.slug).filter((slug) => (Object.values(CLERK_FEATURES) as string[]).includes(slug));
+    report(leaked.length === 0, "The free team plan has no paid features", leaked.join(", ") || "none");
   }
 }
 

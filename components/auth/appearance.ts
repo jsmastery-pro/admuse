@@ -12,7 +12,7 @@
  * declared before Tailwind's utilities in app/globals.css.
  */
 import type { ComponentProps } from "react";
-import type { ClerkProvider, UserButton, UserProfile } from "@clerk/nextjs";
+import type { ClerkProvider, OrganizationSwitcher, UserButton, UserProfile } from "@clerk/nextjs";
 import { cx } from "@/lib/cx";
 import { focusRing } from "@/components/ui/styles";
 
@@ -43,6 +43,7 @@ export const providerAppearance = {
 } satisfies ProviderProps["appearance"];
 
 type UserButtonAppearance = ComponentProps<typeof UserButton>["appearance"];
+type SwitcherAppearance = ComponentProps<typeof OrganizationSwitcher>["appearance"];
 type UserProfileAppearance = ComponentProps<typeof UserProfile>["appearance"];
 
 /**
@@ -89,3 +90,46 @@ export const headerMenuAppearance = {
     userButtonAvatarBox: "size-10 border border-line md:size-12",
   },
 } satisfies UserButtonAppearance;
+
+const switcherPopover = {
+  organizationSwitcherPopoverCard: "rounded-panel border border-line bg-cream shadow-none",
+  organizationSwitcherPopoverActionButton: "text-sm text-ink hover:bg-sand",
+  organizationSwitcherPreviewButton: "hover:bg-sand",
+  organizationPreviewMainIdentifier: "font-display text-sm font-medium text-ink",
+} satisfies NonNullable<SwitcherAppearance>["elements"];
+
+/**
+ * The team switcher (plan 19), above the account menu in the sidebar: a full-width row in
+ * the account menu's style (avatar, then the workspace's name in the display face).
+ */
+export const sidebarSwitcherAppearance = {
+  elements: {
+    ...switcherPopover,
+    rootBox: "w-full",
+    organizationSwitcherTrigger: cx(
+      "w-full justify-between rounded-control border border-line-soft p-2 hover:bg-sand focus:shadow-none",
+      focusRing,
+    ),
+    organizationPreviewMainIdentifier: "truncate font-display text-sm font-medium uppercase tracking-label text-ink",
+    organizationPreviewAvatarBox: "size-8 rounded-control border border-line",
+  },
+} satisfies SwitcherAppearance;
+
+/** The team switcher in the header below 1280 px: a compact pill beside the usage pill. */
+export const headerSwitcherAppearance = {
+  elements: {
+    ...switcherPopover,
+    organizationSwitcherTrigger: cx("max-w-44 rounded-full border border-line px-2 py-1 hover:bg-sand focus:shadow-none", focusRing),
+    organizationPreviewMainIdentifier: "truncate font-display text-xs font-medium uppercase tracking-label text-ink",
+    organizationPreviewAvatarBox: "size-6 rounded-full",
+  },
+} satisfies SwitcherAppearance;
+
+/** Clerk's words for the switcher, in AdMuse's: a workspace is "Personal" or a team. */
+export const providerLocalization = {
+  organizationSwitcher: {
+    personalWorkspace: "Personal",
+    action__createOrganization: "Create team",
+    action__manageOrganization: "Manage team",
+  },
+} satisfies ProviderProps["localization"];

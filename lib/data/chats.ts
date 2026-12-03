@@ -1,11 +1,12 @@
 /**
- * Chat reads from Postgres. Every function takes `userId` and only returns that
- * user's data (invariant 1): someone else's chat, a missing chat and a malformed
- * id all come back as null, so the page shows the same 404 for each.
+ * Chat reads from Postgres. Every function takes the workspace and only returns that
+ * workspace's data (invariant 1; plan 19): another workspace's chat, a missing chat and a
+ * malformed id all come back as null, so the page shows the same 404 for each.
  *
- * Ownership is the first filter of every query (`where: { userId }`). Messages,
- * generations and assets are reached through the chat, and the database's
- * composite "same chat" keys guarantee they share its `userId`.
+ * Ownership is the first filter of every query (`where: { workspaceId }`). Messages,
+ * generations and assets are reached through the chat, and the database's composite
+ * "same chat" keys guarantee they share its `workspaceId`. `userId` on a row only says who
+ * did it: in a team, teammates write into the same chats.
  */
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
@@ -14,17 +15,18 @@ import type { ConfirmedPhoto } from "@/lib/cloudinary/uploads";
 import { GENERATE_COST_PER_VARIATION } from "@/lib/actions/generate";
 import { CREATIVE_KEY, creativePrompts } from "@/lib/actions/ad-direction";
 import { chatTitle } from "@/lib/validation";
-import type { Ad, AdAction, Chat, ChatSummary, Message } from "./types";
+import type { Ad, AdAction, Caller, Chat, ChatSummary, Message } from "./types";
 import { altFor, toFormats, toProductPhoto } from "./images";
 import { charge, monthOf } from "./usage";
+import { ensureCaller } from "./workspaces";
 
 /**
- * The user's chats, newest first. Uses the index `Chat(userId, updatedAt DESC)`.
+ * The workspace's chats, newest first. Uses the index `Chat(workspaceId, updatedAt DESC)`.
  * `since` (plan 12): only chats active since then, for Free's history (`historySince`).
  */
-export async function listChats(userId: string, since: Date | null = null): Promise<ChatSummary[]> {
+export async function listChats(workspaceId: string, since: Date | null = null): Promise<ChatSummary[]> {
   const chats = await prisma.chat.findMany({
-    where: { userId, ...(since ? { updatedAt: { gte: since } } : {}) },
+    where: { workspaceId, ...(since ? { updatedAt: { gte: since } } : {}) },
     orderBy: { updatedAt: "desc" },
     select: {
       id: true,
@@ -46,13 +48,13 @@ export async function listChats(userId: string, since: Date | null = null): Prom
 /** Chat ids are uuids. Anything else can't exist, so it never reaches Postgres (invariant 9). */
 const ChatId = z.uuid();
 
-/** One chat with its messages, or null if it doesn't exist or isn't this user's. */
-export async function getChat(userId: string, chatId: string): Promise<Chat | null> {
+/** One chat with its messages, or null if it doesn't exist or isn't in this workspace. */
+export async function getChat(workspaceId: string, chatId: string): Promise<Chat | null> {
   const id = ChatId.safeParse(chatId);
   if (!id.success) return null;
 
   const chat = await prisma.chat.findFirst({
-    where: { id: id.data, userId },
+    where: { id: id.data, workspaceId },
     select: {
       id: true,
       title: true,
@@ -62,6 +64,7 @@ export async function getChat(userId: string, chatId: string): Promise<Chat | nu
         orderBy: MESSAGE_ORDER,
         select: {
           id: true,
+          userId: true,
           action: true,
           text: true,
           createdAt: true,
@@ -78,6 +81,7 @@ export async function getChat(userId: string, chatId: string): Promise<Chat | nu
     const user: Message = {
       id: message.id,
       role: "user",
+      authorId: message.userId,
       createdAt: message.createdAt.toISOString(),
       text: message.text ?? ACTION_LABELS[message.action],
       photo: message.photoAsset ? toProductPhoto(message.photoAsset) : null,
@@ -166,14 +170,14 @@ const MessageId = z.uuid();
 
 /**
  * The ads of one message, for the studio's status poll (plan 07): null if the message
- * doesn't exist or isn't this user's (the route answers both with the same 404).
+ * doesn't exist or isn't in this workspace (the route answers both with the same 404).
  */
-export async function getMessageAds(userId: string, messageId: string): Promise<Ad[] | null> {
+export async function getMessageAds(workspaceId: string, messageId: string): Promise<Ad[] | null> {
   const id = MessageId.safeParse(messageId);
   if (!id.success) return null;
 
   const message = await prisma.message.findFirst({
-    where: { id: id.data, userId },
+    where: { id: id.data, workspaceId },
     select: { generations: { orderBy: JOB_ORDER, select: JOB_FIELDS } },
   });
   return message ? message.generations.map(toAd) : null;
@@ -190,7 +194,7 @@ const ACTION_LABELS: Record<MessageAction, string> = {
 /* Writes */
 
 export type NewChat = {
-  /** A photo `confirmUpload` checked with Cloudinary for this same user. */
+  /** A photo `confirmUpload` checked with Cloudinary for this same workspace. */
   photo: ConfirmedPhoto;
   /** Already validated (1 to 500 characters). */
   prompt: string;
@@ -216,7 +220,7 @@ const TX_LIMITS = { maxWait: 5_000, timeout: 10_000 };
 
 /**
  * Save a new chat with its product photo, first prompt and its queued jobs, in one
- * transaction: User (inserted on the first write), Chat, the upload Asset, the generate
+ * transaction: User and Workspace (inserted on the first write), Chat, the upload Asset, the generate
  * Message, this month's UsageMonth row (for the jobs' foreign key) and one queued
  * Generation per variation. Either all exist or none do. No network call happens
  * inside (invariant 5): the caller confirmed the photo before, and runs the jobs after.
@@ -230,23 +234,22 @@ const TX_LIMITS = { maxWait: 5_000, timeout: 10_000 };
  * Idempotent (invariant 3): a repeat with the same key (double click, retry after a
  * timeout, a crash after commit) hits a unique index, rolls back, and returns the
  * chat the first attempt made, plus any of its jobs still queued, so a crash between
- * the commit and `after()` doesn't strand them. The key is looked up by `userId` too,
- * so one user's key can never return another user's chat.
+ * the commit and `after()` doesn't strand them. The key is looked up by `workspaceId` too,
+ * so a key can never return another workspace's chat.
  */
-export async function createChatWithPhoto(userId: string, input: NewChat): Promise<NewChatResult> {
+export async function createChatWithPhoto(caller: Caller, input: NewChat): Promise<NewChatResult> {
+  const { userId, workspaceId } = caller;
   const { photo, prompt, variations, idempotencyKey, limit } = input;
   if (!Number.isInteger(variations) || variations < 1 || variations > 4) throw new Error("variations must be 1 to 4");
   try {
     const saved = await prisma.$transaction(async (tx) => {
-      // INSERT … ON CONFLICT DO NOTHING: two first writes at once can't collide on the User row.
-      await tx.user.createMany({ data: [{ id: userId }], skipDuplicates: true });
-      const user = await tx.user.findUniqueOrThrow({ where: { id: userId }, select: { deletedAt: true } });
-      if (user.deletedAt) throw new AccountDeleted();
+      if (!(await ensureCaller(tx, caller))) throw new AccountDeleted();
 
-      const chat = await tx.chat.create({ data: { userId, title: chatTitle(prompt) }, select: { id: true } });
+      const chat = await tx.chat.create({ data: { workspaceId, userId, title: chatTitle(prompt) }, select: { id: true } });
       const asset = await tx.asset.create({
         data: {
           chatId: chat.id,
+          workspaceId,
           userId,
           kind: "upload",
           publicId: photo.publicId,
@@ -259,14 +262,14 @@ export async function createChatWithPhoto(userId: string, input: NewChat): Promi
         select: { id: true },
       });
       const message = await tx.message.create({
-        data: { chatId: chat.id, userId, action: "generate", text: prompt.trim(), photoAssetId: asset.id, idempotencyKey },
+        data: { chatId: chat.id, workspaceId, userId, action: "generate", text: prompt.trim(), photoAssetId: asset.id, idempotencyKey },
         select: { id: true },
       });
 
       // The month the jobs are charged to. `charge()` creates its row first (the jobs' foreign key).
       const month = monthOf(new Date());
       const cost = variations * GENERATE_COST_PER_VARIATION;
-      if (!(await charge(tx, userId, month, cost, limit))) throw new OverLimit();
+      if (!(await charge(tx, workspaceId, month, cost, limit))) throw new OverLimit();
       // Plan 16: the creative brief (no fixed looks). Each ad starts from a different angle,
       // picked from this press's key, so the ads in a round differ and a retry repeats them.
       // Plan 14's insight, when there is one, names the product so the model keeps it exact.
@@ -278,6 +281,7 @@ export async function createChatWithPhoto(userId: string, input: NewChat): Promi
           direction: CREATIVE_KEY,
           prompt: prompts[i],
           chatId: chat.id,
+          workspaceId,
           userId,
           messageId: message.id,
           action: "generate" as const,
@@ -299,7 +303,7 @@ export async function createChatWithPhoto(userId: string, input: NewChat): Promi
 
     // A unique index refused the write: either this exact press already saved a chat…
     const earlier = await prisma.message.findUnique({
-      where: { userId_idempotencyKey: { userId, idempotencyKey } },
+      where: { workspaceId_idempotencyKey: { workspaceId, idempotencyKey } },
       select: { chatId: true, generations: { where: { status: "queued" }, select: { id: true } } },
     });
     if (earlier) {

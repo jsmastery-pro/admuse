@@ -1,6 +1,6 @@
 /**
  * Edits of a finished ad (plan 09): queue an Edit, Background or Remove, and save which
- * version the chat shows. Every function takes `userId` and only touches that user's rows
+ * version the chat shows. Every function takes the workspace and only touches its rows (plan 19)
  * (invariant 1).
  *
  * Principle: immutable versions in a tree. An edit never changes an image: its job makes a
@@ -12,7 +12,9 @@ import { prisma } from "@/lib/prisma";
 import { Prisma } from "@/lib/generated/prisma/client";
 import { EDIT_COST, editRequest, type EditAction } from "@/lib/actions/edit";
 import { PLACEHOLDER_PREFIX } from "./placeholders";
+import type { Caller } from "./types";
 import { charge, monthOf } from "./usage";
+import { ensureCaller } from "./workspaces";
 
 /** Invariant 10 for transactions (see lib/data/chats.ts). */
 const TX_LIMITS = { maxWait: 5_000, timeout: 10_000 };
@@ -42,16 +44,16 @@ class Refused extends Error {
 }
 
 /**
- * The finished image an ad id names, in this chat, of this user. Null for anything else.
- * Exported for the 16:9 fill (`renditions.ts`); every caller is scoped by `userId`.
+ * The finished image an ad id names, in this chat, in this workspace. Null for anything else.
+ * Exported for the 16:9 fill (`renditions.ts`); every caller is scoped by `workspaceId`.
  */
-export async function findVersion(db: Prisma.TransactionClient | typeof prisma, userId: string, chatId: string, adId: string) {
+export async function findVersion(db: Prisma.TransactionClient | typeof prisma, workspaceId: string, chatId: string, adId: string) {
   if (!z.uuid().safeParse(adId).success || !z.uuid().safeParse(chatId).success) return null;
   return db.asset.findFirst({
     // A result Asset exists only for a succeeded job (written in the same transaction).
     // Only a message's job makes an ad: a 16:9 fill (no message) is a rendition of one,
     // so its id can't be edited, selected, headlined or extended as if it were an ad (plan 10).
-    where: { generationId: adId, chatId, userId, kind: "result", generation: { is: { messageId: { not: null } } } },
+    where: { generationId: adId, chatId, workspaceId, kind: "result", generation: { is: { messageId: { not: null } } } },
     select: { id: true, publicId: true, generation: { select: { direction: true } } },
   });
 }
@@ -69,27 +71,27 @@ export async function findVersion(db: Prisma.TransactionClient | typeof prisma, 
  * Idempotent (invariant 3): a repeat key rolls back on the unique index (before the charge)
  * and returns the earlier message's job if it is still queued, so it can be re-kicked.
  */
-export async function queueEdit(userId: string, input: NewEdit): Promise<QueueEditResult> {
+export async function queueEdit(caller: Caller, input: NewEdit): Promise<QueueEditResult> {
+  const { userId, workspaceId } = caller;
   const { chatId, adId, action, text, idempotencyKey, limit } = input;
   try {
     const jobIds = await prisma.$transaction(async (tx) => {
-      const user = await tx.user.findUnique({ where: { id: userId }, select: { deletedAt: true } });
-      if (!user) throw new Refused("not_found");
-      if (user.deletedAt) throw new Refused("account_deleted");
+      if (!(await ensureCaller(tx, caller))) throw new Refused("account_deleted");
 
-      const source = await findVersion(tx, userId, chatId, adId);
+      const source = await findVersion(tx, workspaceId, chatId, adId);
       if (!source) throw new Refused("not_found");
       if (source.publicId.startsWith(PLACEHOLDER_PREFIX)) throw new Refused("sample");
 
       const message = await tx.message.create({
-        data: { chatId, userId, action, text: text || null, sourceAssetId: source.id, idempotencyKey },
+        data: { chatId, workspaceId, userId, action, text: text || null, sourceAssetId: source.id, idempotencyKey },
         select: { id: true },
       });
       const month = monthOf(new Date());
-      if (!(await charge(tx, userId, month, EDIT_COST, limit))) throw new Refused("over_limit");
+      if (!(await charge(tx, workspaceId, month, EDIT_COST, limit))) throw new Refused("over_limit");
       const job = await tx.generation.create({
         data: {
           chatId,
+          workspaceId,
           userId,
           messageId: message.id,
           action,
@@ -103,7 +105,7 @@ export async function queueEdit(userId: string, input: NewEdit): Promise<QueueEd
         },
         select: { id: true },
       });
-      await tx.chat.updateMany({ where: { id: chatId, userId }, data: { updatedAt: new Date() } });
+      await tx.chat.updateMany({ where: { id: chatId, workspaceId }, data: { updatedAt: new Date() } });
       return [job.id];
     }, TX_LIMITS);
     return { ok: true, repeat: false, jobIds };
@@ -111,9 +113,9 @@ export async function queueEdit(userId: string, input: NewEdit): Promise<QueueEd
     if (error instanceof Refused) return { ok: false, reason: error.reason };
     if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002")) throw error;
 
-    // This exact press was already saved. The key is looked up by userId too.
+    // This exact press was already saved. The key is looked up by workspaceId too.
     const earlier = await prisma.message.findUnique({
-      where: { userId_idempotencyKey: { userId, idempotencyKey } },
+      where: { workspaceId_idempotencyKey: { workspaceId, idempotencyKey } },
       select: { chatId: true, generations: { where: { status: "queued" }, select: { id: true } } },
     });
     if (!earlier || earlier.chatId !== chatId) throw error;
@@ -124,13 +126,13 @@ export async function queueEdit(userId: string, input: NewEdit): Promise<QueueEd
 /**
  * Show this version in the chat's preview: `Chat.selectedAssetId`, the one piece of
  * presentation data that changes in place (invariant 6). Free. False if the ad isn't a
- * finished one in this user's chat. The composite "same chat" foreign key refuses an image
+ * finished one in this workspace's chat. The composite "same chat" foreign key refuses an image
  * from another chat even if this lookup were wrong.
  */
-export async function selectAd(userId: string, chatId: string, adId: string): Promise<boolean> {
-  const version = await findVersion(prisma, userId, chatId, adId);
+export async function selectAd(workspaceId: string, chatId: string, adId: string): Promise<boolean> {
+  const version = await findVersion(prisma, workspaceId, chatId, adId);
   if (!version) return false;
-  const { count } = await prisma.chat.updateMany({ where: { id: chatId, userId }, data: { selectedAssetId: version.id } });
+  const { count } = await prisma.chat.updateMany({ where: { id: chatId, workspaceId }, data: { selectedAssetId: version.id } });
   return count === 1;
 }
 
@@ -143,14 +145,14 @@ export type SaveHeadlineResult = { ok: true } | { ok: false; reason: "not_found"
  * removes it. The CHECKs allow it only on a result, at most 80 characters.
  */
 export async function saveHeadline(
-  userId: string,
+  workspaceId: string,
   chatId: string,
   adId: string,
   headline: string | null,
 ): Promise<SaveHeadlineResult> {
-  const version = await findVersion(prisma, userId, chatId, adId);
+  const version = await findVersion(prisma, workspaceId, chatId, adId);
   if (!version) return { ok: false, reason: "not_found" };
   if (version.publicId.startsWith(PLACEHOLDER_PREFIX)) return { ok: false, reason: "sample" };
-  const { count } = await prisma.asset.updateMany({ where: { id: version.id, userId, kind: "result" }, data: { headline } });
+  const { count } = await prisma.asset.updateMany({ where: { id: version.id, workspaceId, kind: "result" }, data: { headline } });
   return count === 1 ? { ok: true } : { ok: false, reason: "not_found" };
 }

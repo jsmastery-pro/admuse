@@ -1,5 +1,5 @@
 import { Gauge, Layers } from "lucide-react";
-import { getEntitlements, requireUserId } from "@/lib/auth";
+import { getPersonalEntitlements, requireUserId } from "@/lib/auth";
 import { getUsage } from "@/lib/data/usage";
 import { divider, panel, statHeading } from "./panel";
 
@@ -9,7 +9,7 @@ import { divider, panel, statHeading } from "./panel";
  */
 export async function UsagePanel() {
   const userId = await requireUserId();
-  const usage = await getUsage(userId, await getEntitlements());
+  const usage = await getUsage(userId, await getPersonalEntitlements());
   const left = Math.max(0, usage.limit - usage.used);
   return (
     <section aria-labelledby="usage-title" className={`${panel} grid md:grid-cols-3 md:items-center`}>

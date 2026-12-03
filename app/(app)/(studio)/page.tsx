@@ -2,12 +2,12 @@ import { Suspense } from "react";
 import { NewChat } from "@/components/studio/new-chat";
 import { PreviewSkeleton } from "@/components/studio/skeletons";
 import { StudioPanel } from "@/components/studio/studio-panel";
-import { getEntitlements, requireUserId } from "@/lib/auth";
+import { getEntitlements, requireWorkspace } from "@/lib/auth";
 import { getUsage } from "@/lib/data/usage";
 
 async function NewChatForUser() {
-  const userId = await requireUserId();
-  return <NewChat usage={await getUsage(userId, await getEntitlements())} />;
+  const { workspaceId } = await requireWorkspace();
+  return <NewChat usage={await getUsage(workspaceId, await getEntitlements())} />;
 }
 
 /** `/`: a new chat. Usage decides how many variations Generate may ask for. */

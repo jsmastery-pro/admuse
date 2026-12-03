@@ -10,15 +10,13 @@ import { Barcode } from "@/components/ui/barcode";
 import { CornerFrame } from "@/components/ui/corner-frame";
 import { Glow } from "@/components/ui/glow";
 import { Tag } from "@/components/ui/tag";
-import type { PlanKey } from "@/lib/plans";
+import { PRICED_PLANS } from "@/lib/plans";
 
 export const metadata: Metadata = { title: "Pricing · AdMuse" };
 
-const PLAN_ORDER: PlanKey[] = ["free", "pro"];
-
 /**
  * `/pricing` (plan 11): public, on the proxy's allow-list. Everything but the header
- * and the two buttons is static and comes from `lib/plans.ts`. Those two parts read
+ * and the plan buttons is static and comes from `lib/plans.ts`. Those two parts read
  * the session, so they stream in behind Suspense.
  *
  * Its own route, outside `(app)`: that layout fixes the studio to the window height
@@ -33,10 +31,11 @@ export default function PricingPage() {
 
       {/* The design's frame sits about 32 px inside the header's edges, like sign-in. */}
       <main className="flex flex-1 flex-col lg:mx-8 xl:mt-12">
-        <CornerFrame size="lg" className="grid gap-6 px-4 py-10 md:grid-cols-2 md:px-6 lg:grid-cols-3 lg:py-12">
+        {/* Plan 19: three plans. The intro sits above them until 1280 px, then beside them. */}
+        <CornerFrame size="lg" className="grid gap-6 px-4 py-10 md:grid-cols-2 md:px-6 lg:grid-cols-3 lg:py-12 xl:grid-cols-4">
           <section
             aria-labelledby="pricing-title"
-            className="grid content-start gap-10 md:col-span-2 md:grid-cols-2 lg:col-span-1 lg:grid-cols-1"
+            className="grid content-start gap-10 md:col-span-2 md:grid-cols-2 lg:col-span-3 xl:col-span-1 xl:grid-cols-1"
           >
             <div>
               <Tag tone="mint" size="lg">
@@ -70,7 +69,7 @@ export default function PricingPage() {
             </CornerFrame>
           </section>
 
-          {PLAN_ORDER.map((plan) => (
+          {PRICED_PLANS.map((plan) => (
             <PlanCard key={plan} plan={plan}>
               <Suspense fallback={<PlanActionSkeleton />}>
                 <PlanAction plan={plan} />

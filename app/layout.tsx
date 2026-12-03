@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { Chakra_Petch, Inter } from "next/font/google";
 import { ClerkProvider } from "@clerk/nextjs";
-import { providerAppearance } from "@/components/auth/appearance";
+import { providerAppearance, providerLocalization } from "@/components/auth/appearance";
 import "./globals.css";
 
 // Display face: square, technical. Static font, so we load only the weights we use.
@@ -30,7 +30,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       className={`${chakraPetch.variable} ${inter.variable} h-full antialiased`}
     >
       <body className="flex min-h-full flex-col">
-        <ClerkProvider appearance={providerAppearance} afterSignOutUrl="/sign-in">
+        <ClerkProvider appearance={providerAppearance} localization={providerLocalization} afterSignOutUrl="/sign-in">
           {children}
         </ClerkProvider>
       </body>

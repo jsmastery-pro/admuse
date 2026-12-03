@@ -4,7 +4,8 @@
  * The studio's server actions: new chat (plan 06), edits and selection (plan 09),
  * headlines and the 16:9 fill (plan 10), more ads and Retry in a saved chat (plan 15).
  * Server actions are public endpoints: each
- * one checks the user first, validates its input, then scopes everything by userId.
+ * one checks the user first, validates its input, then scopes everything by the workspace
+ * the session is in (plan 19: Personal or the active team; never from the input).
  * `npm run check:auth` proves the first part.
  *
  * Paid actions (plan 12) read the caller's plan with `getEntitlements()` on every call and
@@ -14,7 +15,7 @@ import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { z } from "zod";
-import { getEntitlements, requireUserId } from "@/lib/auth";
+import { getEntitlements, requireWorkspace } from "@/lib/auth";
 import { confirmUpload, signUpload, type SignedUpload } from "@/lib/cloudinary/uploads";
 import { ensureInsight } from "@/lib/cloudinary/vision";
 import { createChatWithPhoto } from "@/lib/data/chats";
@@ -30,11 +31,11 @@ import { cleanBrief } from "@/lib/actions/ad-direction";
 
 /**
  * Sign one photo upload for the caller. The server picks every parameter, including
- * the path under the caller's own folder; the browser only adds the file.
+ * the path under the active workspace's folder; the browser only adds the file.
  */
 export async function startUpload(): Promise<SignedUpload> {
-  const userId = await requireUserId();
-  return signUpload(userId);
+  const { workspaceId } = await requireWorkspace();
+  return signUpload(workspaceId);
 }
 
 const DescribeInput = z.object({ publicId: z.string().min(1).max(255) });
@@ -45,14 +46,14 @@ export type PhotoInsightView = { product: string; ideas: string[] };
 /**
  * Read the caller's freshly uploaded photo with Cloudinary AI Vision (plan 14), once:
  * the answer is cached on the photo, so a repeat (or Generate later) makes no new call.
- * `confirmUpload` refuses another user's id before any network call (invariant 1).
+ * `confirmUpload` refuses another workspace's id before any network call (invariant 1).
  * Any failure returns null and the studio simply shows nothing extra.
  */
 export async function describePhoto(input: z.input<typeof DescribeInput>): Promise<{ insight: PhotoInsightView | null }> {
-  const userId = await requireUserId();
+  const { workspaceId } = await requireWorkspace();
   const parsed = DescribeInput.safeParse(input);
   if (!parsed.success) return { insight: null };
-  const confirmed = await confirmUpload(userId, parsed.data.publicId);
+  const confirmed = await confirmUpload(workspaceId, parsed.data.publicId);
   if (!confirmed.ok) return { insight: null };
   const insight = await ensureInsight(confirmed.photo);
   return { insight: insight && { product: insight.product, ideas: insight.ideas } };
@@ -66,10 +67,19 @@ const CreateChatInput = z.object({
   idempotencyKey: z.uuid(),
 });
 
-/** What a press that doesn't fit this month's limit says. Free users hear what Pro gives. */
-function overLimit(entitlements: Entitlements): string {
+/**
+ * What a press that doesn't fit this month's limit says. Free users hear what Pro gives;
+ * a team without the Team plan can't generate at all (plan 19), so it hears that instead.
+ */
+function overLimit(entitlements: Entitlements, isAdmin: boolean): string {
+  if (entitlements.plan === "free_team") {
+    return isAdmin
+      ? "Generating in a team needs the Team plan. Upgrade on the Pricing page."
+      : "Generating in a team needs the Team plan. Ask a team admin to upgrade.";
+  }
   const base = "Not enough generations left this month.";
-  return entitlements.plan === "free" ? `${base} Pro has ${PLANS.pro.generationsPerMonth}.` : base;
+  if (entitlements.plan === "free") return `${base} Pro has ${PLANS.pro.generationsPerMonth}.`;
+  return entitlements.plan === "team" ? `${base} Your team's ${PLANS.team.generationsPerMonth} are shared.` : base;
 }
 
 const PROBLEMS = {
@@ -93,7 +103,7 @@ const PROBLEMS = {
  * and only the conditional charge can tell the two apart.
  */
 export async function createChat(input: z.input<typeof CreateChatInput>): Promise<{ error: string }> {
-  const userId = await requireUserId();
+  const caller = await requireWorkspace();
   const parsed = CreateChatInput.safeParse(input);
   if (!parsed.success) return { error: "Check the photo and the prompt, then try again." };
   const { publicId, prompt, variations, idempotencyKey } = parsed.data;
@@ -104,24 +114,24 @@ export async function createChat(input: z.input<typeof CreateChatInput>): Promis
   }
 
   // Ask Cloudinary, not the browser: is this the caller's private photo, and what is it?
-  const confirmed = await confirmUpload(userId, publicId);
+  const confirmed = await confirmUpload(caller.workspaceId, publicId);
   if (!confirmed.ok) return { error: PROBLEMS[confirmed.reason] };
   // Plan 14: what the photo shows, cached by describePhoto; if it isn't there yet, one
   // best-effort call now [network, before the transaction]. Never a reason to fail.
   const photo = { ...confirmed.photo, insight: await ensureInsight(confirmed.photo) };
 
-  const saved = await createChatWithPhoto(userId, {
+  const saved = await createChatWithPhoto(caller, {
     photo,
     prompt,
     variations,
     idempotencyKey,
     limit: entitlements.generationsPerMonth,
   });
-  if (!saved.ok) return { error: saved.reason === "over_limit" ? overLimit(entitlements) : PROBLEMS[saved.reason] };
+  if (!saved.ok) return { error: saved.reason === "over_limit" ? overLimit(entitlements, caller.isAdmin) : PROBLEMS[saved.reason] };
 
   // After the response (even though it ends in a redirect): the transaction has committed.
   const { jobIds } = saved;
-  if (jobIds.length > 0) after(() => runJobs(userId, jobIds));
+  if (jobIds.length > 0) after(() => runJobs(caller.workspaceId, jobIds));
 
   // Refresh the layout's data (sidebar, usage pill) before leaving (AGENTS.md gotcha).
   refresh();
@@ -153,16 +163,16 @@ const EDIT_PROBLEMS = {
  * A repeat press (same key) writes nothing and re-kicks the job if it is still queued.
  */
 export async function editAd(input: z.input<typeof EditAdInput>): Promise<{ ok: true } | { error: string }> {
-  const userId = await requireUserId();
+  const caller = await requireWorkspace();
   const parsed = EditAdInput.safeParse(input);
   if (!parsed.success) return { error: EDIT_PROBLEMS.invalid };
 
   const entitlements = await getEntitlements();
-  const saved = await queueEdit(userId, { ...parsed.data, limit: entitlements.generationsPerMonth });
-  if (!saved.ok) return { error: saved.reason === "over_limit" ? overLimit(entitlements) : EDIT_PROBLEMS[saved.reason] };
+  const saved = await queueEdit(caller, { ...parsed.data, limit: entitlements.generationsPerMonth });
+  if (!saved.ok) return { error: saved.reason === "over_limit" ? overLimit(entitlements, caller.isAdmin) : EDIT_PROBLEMS[saved.reason] };
 
   const { jobIds } = saved;
-  if (jobIds.length > 0) after(() => runJobs(userId, jobIds));
+  if (jobIds.length > 0) after(() => runJobs(caller.workspaceId, jobIds));
   // The chat page re-renders with the new message; the sidebar re-sorts (updatedAt).
   refresh();
   return { ok: true };
@@ -190,19 +200,19 @@ const ROUND_PROBLEMS = {
  * rule: degrade, never block); the jobs themselves will fail and refund if the photo is gone.
  */
 export async function generateMore(input: z.input<typeof GenerateMoreInput>): Promise<{ ok: true } | { error: string }> {
-  const userId = await requireUserId();
+  const caller = await requireWorkspace();
   const parsed = GenerateMoreInput.safeParse(input);
   if (!parsed.success) return { error: "Describe the ad first." };
   const { chatId, prompt, idempotencyKey } = parsed.data;
   const entitlements = await getEntitlements();
 
-  const photo = await chatPhoto(userId, chatId);
+  const photo = await chatPhoto(caller.workspaceId, chatId);
   if (!photo) return { error: ROUND_PROBLEMS.not_found };
   if (photo.sample) return { error: ROUND_PROBLEMS.sample };
-  const confirmed = await confirmUpload(userId, photo.publicId);
+  const confirmed = await confirmUpload(caller.workspaceId, photo.publicId);
   const insight = confirmed.ok ? await ensureInsight(confirmed.photo) : null;
 
-  const saved = await queueRound(userId, {
+  const saved = await queueRound(caller, {
     chatId,
     prompt,
     idempotencyKey,
@@ -210,10 +220,10 @@ export async function generateMore(input: z.input<typeof GenerateMoreInput>): Pr
     maxVariations: entitlements.maxVariations,
     insight,
   });
-  if (!saved.ok) return { error: saved.reason === "over_limit" ? overLimit(entitlements) : ROUND_PROBLEMS[saved.reason] };
+  if (!saved.ok) return { error: saved.reason === "over_limit" ? overLimit(entitlements, caller.isAdmin) : ROUND_PROBLEMS[saved.reason] };
 
   const { jobIds } = saved;
-  if (jobIds.length > 0) after(() => runJobs(userId, jobIds));
+  if (jobIds.length > 0) after(() => runJobs(caller.workspaceId, jobIds));
   // The chat re-renders with the new message; the sidebar re-sorts and the usage pill updates.
   refresh();
   return { ok: true };
@@ -226,19 +236,19 @@ const RetryInput = z.object({ chatId: z.uuid(), messageId: z.uuid(), idempotency
  * [transaction], run in `after()` [network]. The failed ones stay failed (invariant 4).
  */
 export async function retryFailed(input: z.input<typeof RetryInput>): Promise<{ ok: true } | { error: string }> {
-  const userId = await requireUserId();
+  const caller = await requireWorkspace();
   const parsed = RetryInput.safeParse(input);
   if (!parsed.success) return { error: "That reply isn't available." };
 
   const entitlements = await getEntitlements();
-  const saved = await queueRetry(userId, { ...parsed.data, limit: entitlements.generationsPerMonth });
+  const saved = await queueRetry(caller, { ...parsed.data, limit: entitlements.generationsPerMonth });
   if (!saved.ok) {
-    if (saved.reason === "over_limit") return { error: overLimit(entitlements) };
+    if (saved.reason === "over_limit") return { error: overLimit(entitlements, caller.isAdmin) };
     return { error: saved.reason === "not_found" ? "That reply isn't available." : ROUND_PROBLEMS[saved.reason] };
   }
 
   const { jobIds } = saved;
-  if (jobIds.length > 0) after(() => runJobs(userId, jobIds));
+  if (jobIds.length > 0) after(() => runJobs(caller.workspaceId, jobIds));
   refresh();
   return { ok: true };
 }
@@ -247,10 +257,10 @@ const SelectAdInput = z.object({ chatId: z.uuid(), adId: z.uuid() });
 
 /** Show this version in the chat's preview, and remember it (free, plan 09). */
 export async function selectAd(input: z.input<typeof SelectAdInput>): Promise<{ ok: boolean }> {
-  const userId = await requireUserId();
+  const { workspaceId } = await requireWorkspace();
   const parsed = SelectAdInput.safeParse(input);
   if (!parsed.success) return { ok: false };
-  return { ok: await saveSelection(userId, parsed.data.chatId, parsed.data.adId) };
+  return { ok: await saveSelection(workspaceId, parsed.data.chatId, parsed.data.adId) };
 }
 
 const HeadlineInput = z.object({
@@ -271,14 +281,14 @@ const HEADLINE_PROBLEMS = {
  * next view renders it. An empty headline removes it.
  */
 export async function setHeadline(input: z.input<typeof HeadlineInput>): Promise<{ ok: true } | { error: string }> {
-  const userId = await requireUserId();
+  const { workspaceId } = await requireWorkspace();
   const parsed = HeadlineInput.safeParse(input);
   if (!parsed.success) return { error: "Check the headline, then try again." };
   const { chatId, adId, headline } = parsed.data;
   const problem = checkHeadline(headline);
   if (problem) return { error: problem };
 
-  const saved = await saveHeadline(userId, chatId, adId, headline || null);
+  const saved = await saveHeadline(workspaceId, chatId, adId, headline || null);
   if (!saved.ok) return { error: HEADLINE_PROBLEMS[saved.reason] };
   // The page re-renders with URLs signed for the new words.
   refresh();
@@ -299,15 +309,15 @@ const FILL_PROBLEMS = {
  * already has a fill, writes nothing and gets that fill (re-kicked if it is still queued).
  */
 export async function extendAd(input: z.input<typeof ExtendAdInput>): Promise<{ ok: true } | { error: string }> {
-  const userId = await requireUserId();
+  const caller = await requireWorkspace();
   const parsed = ExtendAdInput.safeParse(input);
   if (!parsed.success) return { error: "Pick a finished ad first." };
 
   const entitlements = await getEntitlements();
-  const saved = await queueFill(userId, { ...parsed.data, limit: entitlements.generationsPerMonth });
-  if (!saved.ok) return { error: saved.reason === "over_limit" ? overLimit(entitlements) : FILL_PROBLEMS[saved.reason] };
+  const saved = await queueFill(caller, { ...parsed.data, limit: entitlements.generationsPerMonth });
+  if (!saved.ok) return { error: saved.reason === "over_limit" ? overLimit(entitlements, caller.isAdmin) : FILL_PROBLEMS[saved.reason] };
 
-  if (saved.status === "queued") after(() => runJobs(userId, [saved.jobId]));
+  if (saved.status === "queued") after(() => runJobs(caller.workspaceId, [saved.jobId]));
   // The page re-renders with the fill's status, and the studio polls until it lands.
   refresh();
   return { ok: true };

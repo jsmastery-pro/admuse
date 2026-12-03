@@ -20,9 +20,12 @@ import { runJob } from "@/lib/jobs/run";
 import { CREATIVE_KEY, cleanInsight, creativePrompts, editPrompt, fillRequest, seedFor, SENT_PROMPT_MAX } from "@/lib/actions/ad-direction";
 import { queueEdit, saveHeadline, selectAd } from "@/lib/data/edits";
 import { queueFill } from "@/lib/data/renditions";
+import { queueRound } from "@/lib/data/rounds";
 import { getDownload } from "@/lib/data/downloads";
 import { entitlementsFrom, historySince } from "@/lib/entitlements";
 import { monthlyHistory } from "@/lib/data/history";
+import { charge } from "@/lib/data/usage";
+import type { Caller } from "@/lib/data/types";
 
 type Tx = Prisma.TransactionClient;
 
@@ -40,19 +43,21 @@ function report(ok: boolean, label: string, detail: string) {
 
 /** Two users, three chats, and the rows a real conversation would have made. */
 async function fixture(tx: Tx) {
-  const a = `check_a_${randomUUID()}`;
-  const b = `check_b_${randomUUID()}`;
+  const a = `user_check_a_${randomUUID()}`;
+  const b = `user_check_b_${randomUUID()}`;
   await tx.user.createMany({ data: [{ id: a }, { id: b }] });
-  await tx.usageMonth.create({ data: { userId: a, month: MONTH, used: 1 } });
+  await tx.workspace.createMany({ data: [{ id: a, kind: "personal" }, { id: b, kind: "personal" }] });
+  await tx.usageMonth.create({ data: { workspaceId: a, month: MONTH, used: 1 } });
 
-  const chatA = await tx.chat.create({ data: { userId: a, title: "A's chat" } });
-  const chatA2 = await tx.chat.create({ data: { userId: a, title: "A's other chat" } });
-  const chatB = await tx.chat.create({ data: { userId: b, title: "B's chat" } });
+  const chatA = await tx.chat.create({ data: { workspaceId: a, userId: a, title: "A's chat" } });
+  const chatA2 = await tx.chat.create({ data: { workspaceId: a, userId: a, title: "A's other chat" } });
+  const chatB = await tx.chat.create({ data: { workspaceId: b, userId: b, title: "B's chat" } });
 
   const upload = (chatId: string, userId: string) =>
     tx.asset.create({
       data: {
         chatId,
+        workspaceId: userId,
         userId,
         kind: "upload",
         publicId: `check/${randomUUID()}`,
@@ -67,11 +72,12 @@ async function fixture(tx: Tx) {
   const photoA2 = await upload(chatA2.id, a);
 
   const message = await tx.message.create({
-    data: { chatId: chatA.id, userId: a, action: "generate", text: "A prompt", photoAssetId: photoA.id, idempotencyKey: "key-1" },
+    data: { chatId: chatA.id, workspaceId: a, userId: a, action: "generate", text: "A prompt", photoAssetId: photoA.id, idempotencyKey: "key-1" },
   });
   const job = await tx.generation.create({
     data: {
       chatId: chatA.id,
+      workspaceId: a,
       userId: a,
       messageId: message.id,
       action: "generate",
@@ -87,6 +93,7 @@ async function fixture(tx: Tx) {
   const ad = await tx.asset.create({
     data: {
       chatId: chatA.id,
+      workspaceId: a,
       userId: a,
       kind: "result",
       parentId: photoA.id,
@@ -108,6 +115,7 @@ type Fixture = Awaited<ReturnType<typeof fixture>>;
 function fill(f: Fixture, overrides: Partial<Prisma.GenerationUncheckedCreateInput> = {}) {
   return {
     chatId: f.chatA.id,
+    workspaceId: f.a,
     userId: f.a,
     action: "fill",
     sourceAssetId: f.ad.id,
@@ -119,6 +127,18 @@ function fill(f: Fixture, overrides: Partial<Prisma.GenerationUncheckedCreateInp
 }
 
 class Rollback extends Error {}
+
+/** A person in their Personal workspace (plan 19): its id is their user id. */
+const personal = (userId: string): Caller => ({ userId, workspaceId: userId, kind: "personal" });
+
+/**
+ * Remove throwaway rows: workspaces first (their rows cascade), then the people. A person
+ * who wrote rows can't be deleted before them (`userId` is ON DELETE RESTRICT, plan 19).
+ */
+async function cleanup(ids: string[]) {
+  await prisma.workspace.deleteMany({ where: { id: { in: ids } } });
+  await prisma.user.deleteMany({ where: { id: { in: ids } } });
+}
 
 /** Postgres's answer, in one line: which rule refused the write. */
 function describe(error: unknown) {
@@ -159,10 +179,11 @@ async function refused(label: string, code: string, write: (tx: Tx, f: Fixture) 
 async function refusals() {
   console.log("Refused writes (each rolled back):");
 
-  await refused("An asset in another user's chat", "P2003", (tx, f) =>
+  await refused("An asset in another workspace's chat", "P2003", (tx, f) =>
     tx.asset.create({
       data: {
         chatId: f.chatA.id,
+        workspaceId: f.b,
         userId: f.b,
         kind: "upload",
         publicId: `check/${randomUUID()}`,
@@ -185,16 +206,16 @@ async function refusals() {
 
   await refused("A duplicate message key", "P2002", (tx, f) =>
     tx.message.create({
-      data: { chatId: f.chatA.id, userId: f.a, action: "generate", text: "Again", idempotencyKey: "key-1" },
+      data: { chatId: f.chatA.id, workspaceId: f.a, userId: f.a, action: "generate", text: "Again", idempotencyKey: "key-1" },
     }),
   );
 
   await refused("An edit without a source", "P2039", (tx, f) =>
-    tx.message.create({ data: { chatId: f.chatA.id, userId: f.a, action: "edit", text: "Edit it", idempotencyKey: "key-2" } }),
+    tx.message.create({ data: { chatId: f.chatA.id, workspaceId: f.a, userId: f.a, action: "edit", text: "Edit it", idempotencyKey: "key-2" } }),
   );
 
   await refused("Usage below 0", "P2039", (tx, f) =>
-    tx.usageMonth.update({ where: { userId_month: { userId: f.a, month: MONTH } }, data: { used: { decrement: 2 } } }),
+    tx.usageMonth.update({ where: { workspaceId_month: { workspaceId: f.a, month: MONTH } }, data: { used: { decrement: 2 } } }),
   );
 
   await refused("A failed job without an error", "P2039", (tx, f) =>
@@ -225,9 +246,13 @@ async function refusals() {
   await refused("A direction without a prompt (plan 08)", "P2039", (tx, f) =>
     tx.generation.create({ data: fill(f, { direction: "studio-v1" }) }),
   );
+
+  await refused("Deleting a person who wrote rows (plan 19: tombstoned, never deleted)", "P2003", (tx, f) =>
+    tx.user.delete({ where: { id: f.a } }),
+  );
 }
 
-/** Deleting a user removes every row they own, in one statement (then rolled back). */
+/** Deleting a workspace removes every row it owns, in one statement (then rolled back; plan 19). */
 async function cascade() {
   let detail = "";
   let ok = false;
@@ -235,17 +260,17 @@ async function cascade() {
     await prisma.$transaction(
       async (tx) => {
         const f = await fixture(tx);
-        await tx.user.delete({ where: { id: f.a } });
+        await tx.workspace.delete({ where: { id: f.a } });
         const left = {
-          chats: await tx.chat.count({ where: { userId: f.a } }),
-          messages: await tx.message.count({ where: { userId: f.a } }),
-          assets: await tx.asset.count({ where: { userId: f.a } }),
-          generations: await tx.generation.count({ where: { userId: f.a } }),
-          usage: await tx.usageMonth.count({ where: { userId: f.a } }),
+          chats: await tx.chat.count({ where: { workspaceId: f.a } }),
+          messages: await tx.message.count({ where: { workspaceId: f.a } }),
+          assets: await tx.asset.count({ where: { workspaceId: f.a } }),
+          generations: await tx.generation.count({ where: { workspaceId: f.a } }),
+          usage: await tx.usageMonth.count({ where: { workspaceId: f.a } }),
         };
-        const bChats = await tx.chat.count({ where: { userId: f.b } });
+        const bChats = await tx.chat.count({ where: { workspaceId: f.b } });
         ok = Object.values(left).every((n) => n === 0) && bChats === 1;
-        detail = `rows left for the deleted user ${JSON.stringify(left)}, the other user's chats ${bChats}`;
+        detail = `rows left in the deleted workspace ${JSON.stringify(left)}, the other workspace's chats ${bChats}`;
         throw new Rollback();
       },
       { timeout: 30_000, maxWait: 10_000 },
@@ -253,7 +278,7 @@ async function cascade() {
   } catch (error) {
     if (!(error instanceof Rollback)) detail = `failed: ${describe(error)}`;
   }
-  report(ok, "Deleting a user cascades to all five tables", detail);
+  report(ok, "Deleting a workspace cascades to all five tables", detail);
 }
 
 /** The real read functions, on the seeded rows. */
@@ -300,8 +325,8 @@ async function ownership() {
  */
 async function newChats() {
   console.log("\nSaving a new chat (plan 06):");
-  const user = `check_new_${randomUUID()}`;
-  const other = `check_new_${randomUUID()}`;
+  const user = `user_check_new_${randomUUID()}`;
+  const other = `user_check_new_${randomUUID()}`;
   const photo = (id = randomUUID()) => ({
     publicId: `users/${user}/uploads/${id}`,
     cloudinaryAssetId: `check-${id}`,
@@ -319,10 +344,10 @@ async function newChats() {
   try {
     const key = randomUUID();
     const input = { photo: photo(), prompt: "Perfume on white silk, soft morning light", variations: 2, idempotencyKey: key, limit: NO_LIMIT };
-    const first = await createChatWithPhoto(user, input);
+    const first = await createChatWithPhoto(personal(user), input);
     report(first.ok && !first.repeat, "A new chat saves chat, photo and prompt", JSON.stringify(await rows(user)));
 
-    const again = await Promise.all([createChatWithPhoto(user, input), createChatWithPhoto(user, input)]);
+    const again = await Promise.all([createChatWithPhoto(personal(user), input), createChatWithPhoto(personal(user), input)]);
     const sameChat = again.every((r) => r.ok && r.repeat && first.ok && r.chatId === first.chatId);
     const after = await rows(user);
     report(
@@ -331,10 +356,10 @@ async function newChats() {
       JSON.stringify(after),
     );
 
-    const reused = await createChatWithPhoto(user, { ...input, idempotencyKey: randomUUID() });
+    const reused = await createChatWithPhoto(personal(user), { ...input, idempotencyKey: randomUUID() });
     report(!reused.ok && reused.reason === "photo_in_use", "The same photo with a new key", JSON.stringify(reused));
 
-    const stolenKey = await createChatWithPhoto(other, { ...input, photo: photo() });
+    const stolenKey = await createChatWithPhoto(personal(other), { ...input, photo: photo() });
     report(
       stolenKey.ok && !stolenKey.repeat && first.ok && stolenKey.chatId !== first.chatId,
       "Another user with the same key gets their own chat",
@@ -342,10 +367,10 @@ async function newChats() {
     );
 
     await prisma.user.update({ where: { id: user }, data: { deletedAt: new Date() } });
-    const deleted = await createChatWithPhoto(user, { ...input, photo: photo(), idempotencyKey: randomUUID() });
+    const deleted = await createChatWithPhoto(personal(user), { ...input, photo: photo(), idempotencyKey: randomUUID() });
     report(!deleted.ok && deleted.reason === "account_deleted", "A deleted account can't write", JSON.stringify(deleted));
   } finally {
-    await prisma.user.deleteMany({ where: { id: { in: [user, other] } } });
+    await cleanup([user, other]);
   }
 }
 
@@ -356,8 +381,8 @@ async function newChats() {
  */
 async function jobs() {
   console.log("\nJobs (plan 07):");
-  const user = `check_jobs_${randomUUID()}`;
-  const other = `check_jobs_${randomUUID()}`;
+  const user = `user_check_jobs_${randomUUID()}`;
+  const other = `user_check_jobs_${randomUUID()}`;
   const id = randomUUID();
   const input = {
     photo: {
@@ -383,17 +408,17 @@ async function jobs() {
   });
 
   try {
-    const first = await createChatWithPhoto(user, input);
+    const first = await createChatWithPhoto(personal(user), input);
     if (!first.ok) throw new Error(`createChatWithPhoto: ${JSON.stringify(first)}`);
     const queued = await prisma.generation.findMany({ where: { userId: user }, orderBy: [{ createdAt: "asc" }, { id: "asc" }] });
-    const usage = await prisma.usageMonth.findUnique({ where: { userId_month: { userId: user, month: MONTH } } });
+    const usage = await prisma.usageMonth.findUnique({ where: { workspaceId_month: { workspaceId: user, month: MONTH } } });
     report(
       first.jobIds.length === 2 && queued.length === 2 && queued.every((j) => j.status === "queued" && j.cost === 1) && usage?.used === 2,
       "Generate queues 2 jobs at cost 1 with the chat and charges 2 (plan 12)",
       `${queued.length} jobs ${queued.map((j) => `${j.status}/${j.cost}`).join(", ")}, used ${usage?.used}`,
     );
 
-    const repeat = await createChatWithPhoto(user, input);
+    const repeat = await createChatWithPhoto(personal(user), input);
     const count = await prisma.generation.count({ where: { userId: user } });
     report(
       repeat.ok && repeat.repeat && repeat.chatId === first.chatId && repeat.jobIds.length === 2 && count === 2,
@@ -423,6 +448,7 @@ async function jobs() {
     const paid = await prisma.generation.create({
       data: {
         chatId: first.chatId,
+        workspaceId: user,
         userId: user,
         messageId: message.id,
         action: "generate",
@@ -432,10 +458,10 @@ async function jobs() {
         idempotencyKey: `${input.idempotencyKey}:paid`,
       },
     });
-    await prisma.usageMonth.update({ where: { userId_month: { userId: user, month: MONTH } }, data: { used: 1 } });
+    await prisma.usageMonth.update({ where: { workspaceId_month: { workspaceId: user, month: MONTH } }, data: { used: 1 } });
     await claim(user, paid.id);
     await Promise.all([fail(user, paid.id, "timed out"), fail(user, paid.id, "timed out")]);
-    const refunded = await prisma.usageMonth.findUniqueOrThrow({ where: { userId_month: { userId: user, month: MONTH } } });
+    const refunded = await prisma.usageMonth.findUniqueOrThrow({ where: { workspaceId_month: { workspaceId: user, month: MONTH } } });
     report(refunded.used === 0, "Two fails at once refund a paid job exactly once", `used 1 → ${refunded.used}`);
 
     await claim(user, j2);
@@ -474,13 +500,14 @@ async function jobs() {
     await prisma.user.update({ where: { id: user }, data: { deletedAt: new Date() } });
     report(!(await claim(user, waiting.id)), "A job of an account being deleted isn't started", "0 rows");
   } finally {
-    await prisma.user.deleteMany({ where: { id: { in: [user, other] } } });
+    await cleanup([user, other]);
   }
 }
 
 function queuedLike(chatId: string, userId: string, message: { id: string; photoAssetId: string | null }) {
   return {
     chatId,
+    workspaceId: userId,
     userId,
     messageId: message.id,
     action: "generate" as const,
@@ -498,7 +525,7 @@ function queuedLike(chatId: string, userId: string, message: { id: string; photo
  */
 async function prompts() {
   console.log("\nSaved prompts (plan 08):");
-  const user = `check_prompts_${randomUUID()}`;
+  const user = `user_check_prompts_${randomUUID()}`;
   const words = "  summer   perfume ad. ";
   const id = randomUUID();
   const input = {
@@ -522,7 +549,7 @@ async function prompts() {
     throw new Error("check:db makes no network calls");
   }) as typeof fetch;
   try {
-    const first = await createChatWithPhoto(user, input);
+    const first = await createChatWithPhoto(personal(user), input);
     if (!first.ok) throw new Error(`createChatWithPhoto: ${JSON.stringify(first)}`);
     const jobs = await saved();
     // Plan 16: the creative brief, one angle per job from this press's key.
@@ -539,7 +566,7 @@ async function prompts() {
       "Client brief: summer perfume ad.",
     );
 
-    await createChatWithPhoto(user, input);
+    await createChatWithPhoto(personal(user), input);
     report(JSON.stringify(await saved()) === JSON.stringify(jobs), "A repeat press changes no saved prompt", "identical rows");
 
     // A job queued before plan 08: no prompt. The runner fails it without calling Cloudinary.
@@ -556,7 +583,7 @@ async function prompts() {
     );
   } finally {
     globalThis.fetch = realFetch;
-    await prisma.user.deleteMany({ where: { id: user } });
+    await cleanup([user]);
   }
 }
 
@@ -568,8 +595,8 @@ async function prompts() {
  */
 async function edits() {
   console.log("\nEdits and versions (plan 09):");
-  const user = `check_edits_${randomUUID()}`;
-  const other = `check_edits_${randomUUID()}`;
+  const user = `user_check_edits_${randomUUID()}`;
+  const other = `user_check_edits_${randomUUID()}`;
   const photo = (owner: string) => {
     const id = randomUUID();
     return { publicId: `users/${owner}/uploads/${id}`, cloudinaryAssetId: `check-${id}`, format: "jpg" as const, bytes: 1000, width: 100, height: 100 };
@@ -589,12 +616,12 @@ async function edits() {
   };
   const selected = async (chatId: string) => (await prisma.chat.findUniqueOrThrow({ where: { id: chatId } })).selectedAssetId;
   const edit = (chatId: string, adId: string, action: "edit" | "background" | "remove", text: string, key = randomUUID()) =>
-    queueEdit(user, { chatId, adId, action, text, idempotencyKey: key, limit: NO_LIMIT });
+    queueEdit(personal(user), { chatId, adId, action, text, idempotencyKey: key, limit: NO_LIMIT });
 
   try {
-    const chat = await createChatWithPhoto(user, { photo: photo(user), prompt: "Perfume on white silk", variations: 2, idempotencyKey: randomUUID(), limit: NO_LIMIT });
-    const second = await createChatWithPhoto(user, { photo: photo(user), prompt: "Another chat", variations: 2, idempotencyKey: randomUUID(), limit: NO_LIMIT });
-    await createChatWithPhoto(other, { photo: photo(other), prompt: "Someone else", variations: 2, idempotencyKey: randomUUID(), limit: NO_LIMIT });
+    const chat = await createChatWithPhoto(personal(user), { photo: photo(user), prompt: "Perfume on white silk", variations: 2, idempotencyKey: randomUUID(), limit: NO_LIMIT });
+    const second = await createChatWithPhoto(personal(user), { photo: photo(user), prompt: "Another chat", variations: 2, idempotencyKey: randomUUID(), limit: NO_LIMIT });
+    await createChatWithPhoto(personal(other), { photo: photo(other), prompt: "Someone else", variations: 2, idempotencyKey: randomUUID(), limit: NO_LIMIT });
     if (!chat.ok || !second.ok) throw new Error("createChatWithPhoto failed");
     const [ad1, ad2] = chat.jobIds;
     const v1 = await finish(ad1);
@@ -603,13 +630,13 @@ async function edits() {
     const before = await prisma.asset.findMany({ where: { userId: user }, orderBy: { id: "asc" } });
 
     // An edit of V1.
-    const usedBefore = (await prisma.usageMonth.findUnique({ where: { userId_month: { userId: user, month: MONTH } } }))?.used ?? 0;
+    const usedBefore = (await prisma.usageMonth.findUnique({ where: { workspaceId_month: { workspaceId: user, month: MONTH } } }))?.used ?? 0;
     const key = randomUUID();
     const queued = await edit(chat.chatId, ad1, "edit", "make the bottle matte black", key);
     const message = await prisma.message.findFirst({ where: { userId: user, idempotencyKey: key } });
     const job = queued.ok ? await prisma.generation.findUniqueOrThrow({ where: { id: queued.jobIds[0] } }) : null;
     const v1Job = await prisma.generation.findUniqueOrThrow({ where: { id: ad1 } });
-    const usage = await prisma.usageMonth.findUnique({ where: { userId_month: { userId: user, month: MONTH } } });
+    const usage = await prisma.usageMonth.findUnique({ where: { workspaceId_month: { workspaceId: user, month: MONTH } } });
     report(
       queued.ok && message?.action === "edit" && message.sourceAssetId === v1.id && message.photoAssetId === null &&
         job?.status === "queued" && job.action === "edit" && job.sourceAssetId === v1.id && job.cost === 1 && usage?.used === usedBefore + 1,
@@ -631,7 +658,7 @@ async function edits() {
     );
 
     // Refusals: not found looks the same for every reason (invariant 1).
-    const theirs = await queueEdit(other, { chatId: chat.chatId, adId: ad1, action: "edit", text: "steal it", idempotencyKey: randomUUID(), limit: NO_LIMIT });
+    const theirs = await queueEdit(personal(other), { chatId: chat.chatId, adId: ad1, action: "edit", text: "steal it", idempotencyKey: randomUUID(), limit: NO_LIMIT });
     const wrongChat = await edit(second.chatId, ad1, "edit", "wrong chat");
     const failedAd = await edit(chat.chatId, ad2, "edit", "a failed ad");
     const unfinished = await edit(chat.chatId, queued.ok ? queued.jobIds[0] : randomUUID(), "edit", "still queued");
@@ -725,7 +752,7 @@ async function edits() {
       `${all.length} ads`,
     );
   } finally {
-    await prisma.user.deleteMany({ where: { id: { in: [user, other] } } });
+    await cleanup([user, other]);
   }
 }
 
@@ -735,8 +762,8 @@ async function edits() {
  */
 async function fills() {
   console.log("\nHeadlines and the 16:9 fill (plan 10):");
-  const user = `check_fills_${randomUUID()}`;
-  const other = `check_fills_${randomUUID()}`;
+  const user = `user_check_fills_${randomUUID()}`;
+  const other = `user_check_fills_${randomUUID()}`;
   const photo = (owner: string) => {
     const id = randomUUID();
     return { publicId: `users/${owner}/uploads/${id}`, cloudinaryAssetId: `check-${id}`, format: "jpg" as const, bytes: 1000, width: 100, height: 100 };
@@ -757,7 +784,7 @@ async function fills() {
   };
 
   try {
-    const chat = await createChatWithPhoto(user, { photo: photo(user), prompt: "Cold brew on marble", variations: 2, idempotencyKey: randomUUID(), limit: NO_LIMIT });
+    const chat = await createChatWithPhoto(personal(user), { photo: photo(user), prompt: "Cold brew on marble", variations: 2, idempotencyKey: randomUUID(), limit: NO_LIMIT });
     if (!chat.ok) throw new Error("createChatWithPhoto failed");
     const [ad1, ad2] = chat.jobIds;
     await claim(user, ad1);
@@ -787,8 +814,8 @@ async function fills() {
 
     // Two presses at once (different keys): one fill.
     const [first, second] = await Promise.all([
-      queueFill(user, { chatId: chat.chatId, adId: ad1, idempotencyKey: randomUUID(), limit: NO_LIMIT }),
-      queueFill(user, { chatId: chat.chatId, adId: ad1, idempotencyKey: randomUUID(), limit: NO_LIMIT }),
+      queueFill(personal(user), { chatId: chat.chatId, adId: ad1, idempotencyKey: randomUUID(), limit: NO_LIMIT }),
+      queueFill(personal(user), { chatId: chat.chatId, adId: ad1, idempotencyKey: randomUUID(), limit: NO_LIMIT }),
     ]);
     const afterRace = await fillsOf(v1.id);
     report(
@@ -804,7 +831,7 @@ async function fills() {
     );
 
     // The same press again: nothing new.
-    const repeat = await queueFill(user, { chatId: chat.chatId, adId: ad1, idempotencyKey: job.idempotencyKey, limit: NO_LIMIT });
+    const repeat = await queueFill(personal(user), { chatId: chat.chatId, adId: ad1, idempotencyKey: job.idempotencyKey, limit: NO_LIMIT });
     report(repeat.ok && repeat.repeat && repeat.jobId === job.id && (await fillsOf(v1.id)).length === 1, "The same press again hands back the same job", "1 fill row");
 
     // It succeeds: a child Asset of the version, not selected, not an ad.
@@ -827,28 +854,28 @@ async function fills() {
     );
 
     // After success: another press, any key, gets the same finished fill.
-    const later = await queueFill(user, { chatId: chat.chatId, adId: ad1, idempotencyKey: randomUUID(), limit: NO_LIMIT });
+    const later = await queueFill(personal(user), { chatId: chat.chatId, adId: ad1, idempotencyKey: randomUUID(), limit: NO_LIMIT });
     report(later.ok && later.repeat && later.jobId === job.id && later.status === "succeeded" && (await fillsOf(v1.id)).length === 1, "A press after it finished reuses it: still one fill", `status ${later.ok ? later.status : "?"}`);
 
     // A fill's id is not an ad: refused everywhere an ad id is taken.
     const asAd = [
-      (await queueEdit(user, { chatId: chat.chatId, adId: job.id, action: "edit", text: "edit the fill", idempotencyKey: randomUUID(), limit: NO_LIMIT })).ok,
+      (await queueEdit(personal(user), { chatId: chat.chatId, adId: job.id, action: "edit", text: "edit the fill", idempotencyKey: randomUUID(), limit: NO_LIMIT })).ok,
       (await saveHeadline(user, chat.chatId, job.id, "on the fill")).ok,
-      (await queueFill(user, { chatId: chat.chatId, adId: job.id, idempotencyKey: randomUUID(), limit: NO_LIMIT })).ok,
+      (await queueFill(personal(user), { chatId: chat.chatId, adId: job.id, idempotencyKey: randomUUID(), limit: NO_LIMIT })).ok,
       await selectAd(user, chat.chatId, job.id),
     ];
     report(asAd.every((ok) => !ok), "A fill's id is refused by Edit, Headline, Extend and Select", JSON.stringify(asAd));
 
     // Another user and a failed fill.
-    const stolen = await queueFill(other, { chatId: chat.chatId, adId: ad2, idempotencyKey: randomUUID(), limit: NO_LIMIT });
+    const stolen = await queueFill(personal(other), { chatId: chat.chatId, adId: ad2, idempotencyKey: randomUUID(), limit: NO_LIMIT });
     const v2 = await prisma.asset.findUniqueOrThrow({ where: { generationId: ad2 } });
-    const tryOne = await queueFill(user, { chatId: chat.chatId, adId: ad2, idempotencyKey: randomUUID(), limit: NO_LIMIT });
+    const tryOne = await queueFill(personal(user), { chatId: chat.chatId, adId: ad2, idempotencyKey: randomUUID(), limit: NO_LIMIT });
     if (tryOne.ok) {
       await claim(user, tryOne.jobId);
       await fail(user, tryOne.jobId, "refused: check");
     }
     const failedRead = (await adsOf(chat.chatId)).find((ad) => ad.id === ad2);
-    const tryTwo = await queueFill(user, { chatId: chat.chatId, adId: ad2, idempotencyKey: randomUUID(), limit: NO_LIMIT });
+    const tryTwo = await queueFill(personal(user), { chatId: chat.chatId, adId: ad2, idempotencyKey: randomUUID(), limit: NO_LIMIT });
     const v2Fills = await fillsOf(v2.id);
     report(
       !stolen.ok && stolen.reason === "not_found" && failedRead?.fill === "failed" && tryTwo.ok && !tryTwo.repeat &&
@@ -858,7 +885,7 @@ async function fills() {
     );
 
     // Downloads: named like the studio names the ad; nothing for what isn't there or isn't yours.
-    const v2Edit = await queueEdit(user, { chatId: chat.chatId, adId: ad1, action: "edit", text: "warmer light", idempotencyKey: randomUUID(), limit: NO_LIMIT });
+    const v2Edit = await queueEdit(personal(user), { chatId: chat.chatId, adId: ad1, action: "edit", text: "warmer light", idempotencyKey: randomUUID(), limit: NO_LIMIT });
     if (v2Edit.ok) {
       await claim(user, v2Edit.jobIds[0]);
       await complete(user, v2Edit.jobIds[0], stored(v2Edit.jobIds[0]));
@@ -895,20 +922,21 @@ async function fills() {
     const plain = (await adsOf(chat.chatId)).find((ad) => ad.id === ad1);
     report(cleared.ok && plain?.headline === null && !(plain.formats?.["4:5"].url.includes("l_text:") ?? true), "Clearing the headline removes the text layer", "headline null");
   } finally {
-    await prisma.user.deleteMany({ where: { id: { in: [user, other] } } });
+    await cleanup([user, other]);
   }
 }
 
 /** Plan 12: Free lists chats active in the last 30 days; full_history lists every chat. Nothing is deleted. */
 async function history() {
-  const user = `check_history_${randomUUID()}`;
+  const user = `user_check_history_${randomUUID()}`;
   try {
     await prisma.user.create({ data: { id: user } });
+    await prisma.workspace.create({ data: { id: user, kind: "personal" } });
     const now = new Date();
-    const old = await prisma.chat.create({ data: { userId: user, title: "Old chat", updatedAt: new Date(now.getTime() - 31 * 86_400_000) } });
-    const recent = await prisma.chat.create({ data: { userId: user, title: "Recent chat" } });
-    const free = await listChats(user, historySince(entitlementsFrom(() => false), now));
-    const pro = await listChats(user, historySince(entitlementsFrom(() => true), now));
+    const old = await prisma.chat.create({ data: { workspaceId: user, userId: user, title: "Old chat", updatedAt: new Date(now.getTime() - 31 * 86_400_000) } });
+    const recent = await prisma.chat.create({ data: { workspaceId: user, userId: user, title: "Recent chat" } });
+    const free = await listChats(user, historySince(entitlementsFrom(() => false, "personal"), now));
+    const pro = await listChats(user, historySince(entitlementsFrom(() => true, "personal"), now));
     const stillThere = await getChat(user, old.id);
     report(
       free.length === 1 && free[0].id === recent.id && pro.length === 2 && stillThere?.id === old.id,
@@ -916,29 +944,30 @@ async function history() {
       `free ${free.map((c) => c.title).join(", ")}; pro ${pro.length} chats`,
     );
   } finally {
-    await prisma.user.deleteMany({ where: { id: user } });
+    await cleanup([user]);
   }
 }
 
 /** Plan & Billing's month list (plan 13): per UTC month, and only the caller's rows. */
 async function monthlyRows() {
-  const user = `check_months_${randomUUID()}`;
-  const other = `check_months_other_${randomUUID()}`;
+  const user = `user_check_months_${randomUUID()}`;
+  const other = `user_check_months_other_${randomUUID()}`;
   try {
     await prisma.user.createMany({ data: [{ id: user }, { id: other }] });
+    await prisma.workspace.createMany({ data: [{ id: user, kind: "personal" }, { id: other, kind: "personal" }] });
     await prisma.usageMonth.createMany({
       data: [
-        { userId: user, month: MONTH, used: 3 },
-        { userId: other, month: MONTH, used: 99 },
-        { userId: other, month: LAST_MONTH, used: 50 },
+        { workspaceId: user, month: MONTH, used: 3 },
+        { workspaceId: other, month: MONTH, used: 99 },
+        { workspaceId: other, month: LAST_MONTH, used: 50 },
       ],
     });
     // A chat last month with no usage, and one this month.
     await prisma.chat.createMany({
       data: [
-        { userId: user, title: "Last month", createdAt: new Date(LAST_MONTH.getTime() + 86_400_000) },
-        { userId: user, title: "This month" },
-        { userId: other, title: "Theirs" },
+        { workspaceId: user, userId: user, title: "Last month", createdAt: new Date(LAST_MONTH.getTime() + 86_400_000) },
+        { workspaceId: user, userId: user, title: "This month" },
+        { workspaceId: other, userId: other, title: "Theirs" },
       ],
     });
     const rows = await monthlyHistory(user);
@@ -948,14 +977,14 @@ async function monthlyRows() {
     const stranger = await monthlyHistory(`check_${randomUUID()}`);
     report(stranger.length === 0, "A new account has no history", `${stranger.length} rows`);
   } finally {
-    await prisma.user.deleteMany({ where: { id: { in: [user, other] } } });
+    await cleanup([user, other]);
   }
 }
 
 /** Plan 14: a photo with a product insight saves -v3 prompts that name it; a repeat changes nothing. */
 async function insightPrompts() {
   console.log("\nInsight prompts (plan 14):");
-  const user = `check_insight_${randomUUID()}`;
+  const user = `user_check_insight_${randomUUID()}`;
   const id = randomUUID();
   const insight = cleanInsight({
     product: "amber glass perfume bottle with a gold cap",
@@ -982,7 +1011,7 @@ async function insightPrompts() {
     limit: NO_LIMIT,
   };
   try {
-    const first = await createChatWithPhoto(user, input);
+    const first = await createChatWithPhoto(personal(user), input);
     if (!first.ok) throw new Error(`createChatWithPhoto: ${JSON.stringify(first)}`);
     const jobs = await prisma.generation.findMany({
       where: { userId: user },
@@ -1000,11 +1029,97 @@ async function insightPrompts() {
       "The prompts name the product and its colours",
       "product and colours present",
     );
-    await createChatWithPhoto(user, { ...input, photo: { ...input.photo, insight: null } });
+    await createChatWithPhoto(personal(user), { ...input, photo: { ...input.photo, insight: null } });
     const again = await prisma.generation.findMany({ where: { userId: user }, orderBy: { idempotencyKey: "asc" }, select: { direction: true, prompt: true } });
     report(JSON.stringify(again) === JSON.stringify(jobs), "A repeat press (even without the insight) changes no saved prompt", `${again.length} jobs`);
   } finally {
-    await prisma.user.deleteMany({ where: { id: user } });
+    await cleanup([user]);
+  }
+}
+
+/**
+ * Plan 19: a team is a workspace its members share. Reads are by workspace, so every
+ * teammate sees the team's chats and nobody else does; the composite (chatId, workspaceId)
+ * keys refuse a row in another workspace's chat; a team and a person count separately.
+ * Throwaway team and people, deleted at the end (workspaces first, then people).
+ */
+async function teams() {
+  console.log("\nTeams (plan 19):");
+  const tag = randomUUID().replaceAll("-", "");
+  const team = `org_checkdb_${tag}`;
+  const a = `user_checkdb_a_${tag}`;
+  const b = `user_checkdb_b_${tag}`;
+  const outsider = `user_checkdb_out_${tag}`;
+  const inTeam = (userId: string): Caller => ({ userId, workspaceId: team, kind: "team" });
+  const id = randomUUID();
+  const photo = { publicId: `teams/${team}/uploads/${id}`, cloudinaryAssetId: `check-${id}`, format: "jpg" as const, bytes: 1000, width: 100, height: 100 };
+  const used = async (workspaceId: string) =>
+    (await prisma.usageMonth.findUnique({ where: { workspaceId_month: { workspaceId, month: MONTH } } }))?.used ?? 0;
+
+  try {
+    const made = await createChatWithPhoto(inTeam(a), { photo, prompt: "Team launch ad", variations: 2, idempotencyKey: randomUUID(), limit: NO_LIMIT });
+    if (!made.ok) throw new Error(`createChatWithPhoto: ${JSON.stringify(made)}`);
+
+    // (1) B, a teammate, lists the chat A started, opens it, and adds a round to it.
+    const round = await queueRound(inTeam(b), { chatId: made.chatId, prompt: "Another angle", idempotencyKey: randomUUID(), limit: NO_LIMIT, maxVariations: 2, insight: null });
+    const listed = await listChats(team);
+    const opened = await getChat(team, made.chatId);
+    const authors = opened?.messages.flatMap((m) => (m.role === "user" ? [m.authorId] : [])) ?? [];
+    report(
+      round.ok && listed.some((c) => c.id === made.chatId) && authors.join(",") === `${a},${b}`,
+      "A teammate lists and opens a chat another member started, and adds a round to it",
+      `round ${round.ok ? "queued" : JSON.stringify(round)}, senders ${authors.map((x) => (x === a ? "A" : x === b ? "B" : "?")).join(", ")}`,
+    );
+
+    // (2) The same chat from A's Personal workspace and from an outsider: not found.
+    const fromPersonal = await getChat(a, made.chatId);
+    const fromOutsider = await getChat(outsider, made.chatId);
+    const personalList = await listChats(a);
+    const outsiderRound = await queueRound(personal(outsider), { chatId: made.chatId, prompt: "Steal it", idempotencyKey: randomUUID(), limit: NO_LIMIT, maxVariations: 2, insight: null });
+    report(
+      fromPersonal === null && fromOutsider === null && personalList.length === 0 && !outsiderRound.ok && outsiderRound.reason === "not_found",
+      "The team chat is not found from a member's Personal workspace or by an outsider",
+      `personal ${fromPersonal === null ? "null" : "found"}, outsider ${fromOutsider === null ? "null" : "found"}, outsider's round ${outsiderRound.ok ? "queued" : outsiderRound.reason}`,
+    );
+
+    // (3) A row placed in the team's chat but owned by another workspace: refused by the key.
+    // A's Personal workspace exists, so only the composite (chatId, workspaceId) key can refuse it.
+    await prisma.workspace.createMany({ data: [{ id: a, kind: "personal" }], skipDuplicates: true });
+    let mixed = "accepted";
+    try {
+      await prisma.message.create({
+        data: { chatId: made.chatId, workspaceId: a, userId: a, action: "generate", text: "Sneaked in", idempotencyKey: randomUUID() },
+      });
+    } catch (error) {
+      mixed = describe(error);
+    }
+    report(
+      mixed.startsWith("P2003") && mixed.includes("Message_chatId_workspaceId_fkey"),
+      "A message in the team's chat owned by another workspace is refused by the database",
+      mixed,
+    );
+
+    // (4) The team's counter and A's Personal counter are separate rows.
+    const teamBefore = await used(team);
+    await prisma.$transaction((tx) => charge(tx, a, MONTH, 1, NO_LIMIT));
+    const teamAfter = await used(team);
+    const personalAfter = await used(a);
+    report(
+      teamBefore === 4 && teamAfter === 4 && personalAfter === 1,
+      "A team's generations and a member's Personal ones are counted separately",
+      `team ${teamBefore} → ${teamAfter} (two members' presses, one pool), A's Personal 0 → ${personalAfter}`,
+    );
+
+    // (5) A workspace's id must match its kind.
+    let check = "accepted";
+    try {
+      await prisma.workspace.create({ data: { id: `user_checkdb_x_${tag}`, kind: "team" } });
+    } catch (error) {
+      check = describe(error);
+    }
+    report(check.includes("Workspace_id_matches_kind"), "A team named like a person is refused (Workspace_id_matches_kind)", check);
+  } finally {
+    await cleanup([team, a, b, outsider, `user_checkdb_x_${tag}`]);
   }
 }
 
@@ -1020,6 +1135,7 @@ async function main() {
   await ownership();
   await history();
   await monthlyRows();
+  await teams();
   console.log(failures === 0 ? "\nAll checks passed." : `\n${failures} check(s) failed.`);
   process.exitCode = failures === 0 ? 0 : 1;
 }

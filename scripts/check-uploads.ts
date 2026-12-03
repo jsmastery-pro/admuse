@@ -17,6 +17,8 @@ import { signedPhotoUrl } from "@/lib/cloudinary/urls";
 
 const A = "user_check_a";
 const B = "user_check_b";
+/** A team's workspace (plan 19): its photos live under `teams/<orgId>/uploads/`. */
+const TEAM = "org_check_team";
 const CHECK_PREFIX = "checks/";
 const TIMEOUT_MS = 30_000;
 
@@ -152,6 +154,25 @@ async function main() {
   const publicFile = await confirmUpload(A, publicAtA);
   report(!publicFile.ok && publicFile.reason === "not_found", "A public (not authenticated) file at user_check_a's path", JSON.stringify(publicFile));
 
+  // Plan 19: a team is its own workspace with its own folder. A team photo is not the
+  // person's, and the person's photo is not the team's.
+  const signedTeam = signUpload(TEAM);
+  const teamUpload = await upload(signedTeam.url, signedTeam.fields, png(1, 1), "t.png");
+  const teamPhoto = String(teamUpload.body.public_id ?? "");
+  report(
+    teamUpload.status === 200 && teamPhoto.startsWith("teams/org_check_team/uploads/"),
+    "A team's signed upload is stored in the team's folder",
+    `${show(teamUpload)} ${teamPhoto}`,
+  );
+  const teamFromPersonal = await confirmUpload(A, teamPhoto);
+  const personalFromTeam = await confirmUpload(TEAM, photoA);
+  const teamOwn = await confirmUpload(TEAM, teamPhoto);
+  report(
+    !teamFromPersonal.ok && !personalFromTeam.ok && teamOwn.ok,
+    "A team photo can't be confirmed in Personal, nor a Personal photo in the team; the team's own can",
+    `personal→team ${JSON.stringify(teamFromPersonal)}, team→personal ${JSON.stringify(personalFromTeam)}, team own ${teamOwn.ok}`,
+  );
+
   const own = await confirmUpload(A, photoA);
   report(
     own.ok && own.photo.format === "png" && own.photo.width === 1 && own.photo.cloudinaryAssetId.length > 0,
@@ -201,6 +222,7 @@ async function cleanup() {
     { prefix: `users/${A}/`, type: "authenticated" },
     { prefix: `users/${A}/`, type: "upload" },
     { prefix: `users/${B}/`, type: "authenticated" },
+    { prefix: `teams/${TEAM}/`, type: "authenticated" },
     { prefix: CHECK_PREFIX, type: "upload" },
   ];
   let left = 0;

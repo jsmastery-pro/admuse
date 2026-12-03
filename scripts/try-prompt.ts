@@ -71,7 +71,8 @@ async function main() {
   if (!confirmed.ok) throw new Error(`confirmUpload: ${confirmed.reason}`);
   console.log(`Uploaded ${photo} → ${publicId} (${confirmed.photo.width}×${confirmed.photo.height})`);
 
-  const saved = await createChatWithPhoto(userId, {
+  // Plan 19: saved to the seed account's Personal workspace (its id is the user's id).
+  const saved = await createChatWithPhoto({ userId, workspaceId: userId, kind: "personal" }, {
     photo: confirmed.photo,
     prompt: words,
     variations: VARIATIONS,

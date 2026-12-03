@@ -7,8 +7,9 @@
  *   - every exported function in a file that starts with "use server";
  *   - every inline server action (a function whose body starts with "use server");
  *   - every exported HTTP method (GET, POST…) in a route.ts.
- * "First" means the first statement: `await requireUserId()` or
- * `const userId = await requireUserId()`.
+ * "First" means the first statement: `await requireUserId()`,
+ * `const userId = await requireUserId()`, or the same with `requireWorkspace()` (plan 19),
+ * which calls `auth.protect()` the same way and adds the active workspace.
  *
  * Uses the TypeScript compiler the project already has; no extra dependency.
  */
@@ -35,7 +36,10 @@ const isUseServer = (statement) =>
 
 const isExported = (node) => ts.getModifiers(node)?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) ?? false;
 
-/** Does this function body start (after an optional "use server") with `await requireUserId()`? */
+/** The calls that check the session first (both run `auth.protect()`, lib/auth.ts). */
+const SESSION_CHECKS = new Set(["requireUserId", "requireWorkspace"]);
+
+/** Does this function body start (after an optional "use server") with `await requireUserId()` or `requireWorkspace()`? */
 function checksUserFirst(body) {
   if (!body || !ts.isBlock(body)) return false; // `async () => expr` can't check anything first
   const statements = [...body.statements];
@@ -53,7 +57,7 @@ function checksUserFirst(body) {
     ts.isAwaitExpression(expression) &&
     ts.isCallExpression(expression.expression) &&
     ts.isIdentifier(expression.expression.expression) &&
-    expression.expression.expression.text === "requireUserId"
+    SESSION_CHECKS.has(expression.expression.expression.text)
   );
 }
 
@@ -92,7 +96,7 @@ for (const root of ROOTS) {
     const where = (node) => `${path}:${file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1}`;
     const check = (name, fn, node, kind) => {
       if (!isFunction(fn)) failures.push(`${where(node)}  ${name}: can't verify (${kind} must be a function declared here)`);
-      else if (!checksUserFirst(fn.body)) failures.push(`${where(node)}  ${name}: first statement must be \`await requireUserId()\``);
+      else if (!checksUserFirst(fn.body)) failures.push(`${where(node)}  ${name}: first statement must be \`await requireUserId()\` or \`requireWorkspace()\``);
     };
 
     // A whole file of server actions.
@@ -128,4 +132,4 @@ if (failures.length > 0) {
   console.error(`check:auth failed. These entry points don't check the user first:\n${failures.map((f) => `  ${f}`).join("\n")}`);
   process.exit(1);
 }
-console.log(`check:auth ok: ${actions} server action(s) and ${handlers} route handler(s), each starts with requireUserId().`);
+console.log(`check:auth ok: ${actions} server action(s) and ${handlers} route handler(s), each starts with requireUserId() or requireWorkspace().`);

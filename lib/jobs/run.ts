@@ -41,26 +41,26 @@ const DEADLINE_MS = 150_000;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Run these jobs side by side. Never throws: each job ends succeeded, failed, or for the sweeper. */
-export async function runJobs(userId: string, jobIds: string[]): Promise<void> {
-  await Promise.allSettled(jobIds.map((id) => runJob(userId, id)));
+export async function runJobs(workspaceId: string, jobIds: string[]): Promise<void> {
+  await Promise.allSettled(jobIds.map((id) => runJob(workspaceId, id)));
 }
 
-export async function runJob(userId: string, jobId: string): Promise<void> {
+export async function runJob(workspaceId: string, jobId: string): Promise<void> {
   const tag = `[job ${jobId.slice(0, 8)}]`;
   try {
-    await run(userId, jobId, tag);
+    await run(workspaceId, jobId, tag);
   } catch (error) {
     // A bug or a database outage. Fail it (refunds once); if even that fails, the sweeper will.
     console.error(tag, error);
-    await fail(userId, jobId, "internal error").catch((failError) => console.error(tag, "fail:", failError));
+    await fail(workspaceId, jobId, "internal error").catch((failError) => console.error(tag, "fail:", failError));
   }
 }
 
-async function run(userId: string, jobId: string, tag: string): Promise<void> {
-  if (!(await claim(userId, jobId))) return;
+async function run(workspaceId: string, jobId: string, tag: string): Promise<void> {
+  if (!(await claim(workspaceId, jobId))) return;
 
   const job = await prisma.generation.findFirstOrThrow({
-    where: { id: jobId, userId },
+    where: { id: jobId, workspaceId },
     select: {
       startedAt: true,
       action: true,
@@ -79,7 +79,7 @@ async function run(userId: string, jobId: string, tag: string): Promise<void> {
   // sending text nobody saved.
   if (!job.prompt) {
     console.warn(tag, "no saved prompt");
-    await fail(userId, jobId, "no saved prompt");
+    await fail(workspaceId, jobId, "no saved prompt");
     return;
   }
   const publicId = resultPublicId(jobId);
@@ -87,7 +87,7 @@ async function run(userId: string, jobId: string, tag: string): Promise<void> {
   const began = Date.now();
 
   if (engineFor(job.action) === "effect") {
-    await runEffect({ userId, jobId, tag, sourcePublicId: job.sourceAsset.publicId, effect: job.prompt, publicId, deadline });
+    await runEffect({ workspaceId, jobId, tag, sourcePublicId: job.sourceAsset.publicId, effect: job.prompt, publicId, deadline });
     return;
   }
 
@@ -99,7 +99,7 @@ async function run(userId: string, jobId: string, tag: string): Promise<void> {
   const start = await startGeneration({ publicId, referenceAssetIds: references, prompt: job.prompt });
   if (start.kind === "refused") {
     console.warn(tag, start.reason);
-    await fail(userId, jobId, start.reason);
+    await fail(workspaceId, jobId, start.reason);
     return;
   }
 
@@ -112,7 +112,7 @@ async function run(userId: string, jobId: string, tag: string): Promise<void> {
   if (start.kind === "started") {
     taskId = start.taskId;
     mode = "task";
-    await saveTask(userId, jobId, taskId);
+    await saveTask(workspaceId, jobId, taskId);
     console.info(tag, `started, ${start.credits ?? "?"} credit(s) reported`);
   } else {
     console.warn(tag, `${start.reason}; looking for ${publicId} instead of re-sending`);
@@ -130,7 +130,7 @@ async function run(userId: string, jobId: string, tag: string): Promise<void> {
       }
       if (task.state === "failed") {
         console.warn(tag, task.reason);
-        await fail(userId, jobId, task.reason);
+        await fail(workspaceId, jobId, task.reason);
         return;
       }
       const seconds = Math.round((Date.now() - began) / 1000);
@@ -144,7 +144,7 @@ async function run(userId: string, jobId: string, tag: string): Promise<void> {
     lastFind = Date.now();
     const found = await finalizeResult(publicId);
     if (found.state === "ready") {
-      if (await complete(userId, jobId, found.result)) console.info(tag, "succeeded");
+      if (await complete(workspaceId, jobId, found.result)) console.info(tag, "succeeded");
       return;
     }
     lastProblem = found.state === "missing" ? "no result yet" : found.reason;
@@ -153,12 +153,12 @@ async function run(userId: string, jobId: string, tag: string): Promise<void> {
   // Deadline: one last look, so a result that arrived just now still counts.
   const last = await finalizeResult(publicId);
   if (last.state === "ready") {
-    if (await complete(userId, jobId, last.result)) console.info(tag, "succeeded at the deadline");
+    if (await complete(workspaceId, jobId, last.result)) console.info(tag, "succeeded at the deadline");
     return;
   }
   const reason = `timed out after ${DEADLINE_MS / 1000} s${lastProblem ? ` (${lastProblem})` : ""}`;
   console.warn(tag, reason);
-  await fail(userId, jobId, reason);
+  await fail(workspaceId, jobId, reason);
 }
 
 /**
@@ -171,7 +171,7 @@ function engineFor(action: GenerationAction) {
 }
 
 type EffectJob = {
-  userId: string;
+  workspaceId: string;
   jobId: string;
   tag: string;
   sourcePublicId: string;
@@ -189,13 +189,13 @@ type EffectJob = {
  *   3. find    [network] finalizeResult: private, read back, validated
  *   4. complete or fail [transaction]
  */
-async function runEffect({ userId, jobId, tag, sourcePublicId, effect, publicId, deadline }: EffectJob): Promise<void> {
+async function runEffect({ workspaceId, jobId, tag, sourcePublicId, effect, publicId, deadline }: EffectJob): Promise<void> {
   let url: string;
   try {
     url = effectUrl(sourcePublicId, effect);
   } catch {
     // The saved effect isn't one ad-direction.ts writes. Send nothing.
-    await fail(userId, jobId, "invalid saved effect");
+    await fail(workspaceId, jobId, "invalid saved effect");
     return;
   }
 
@@ -207,7 +207,7 @@ async function runEffect({ userId, jobId, tag, sourcePublicId, effect, publicId,
       const state = await checkEffect(url);
       if (state.state === "refused") {
         console.warn(tag, state.reason);
-        await fail(userId, jobId, state.reason);
+        await fail(workspaceId, jobId, state.reason);
         return;
       }
       if (state.state === "unreachable") lastProblem = state.reason;
@@ -222,7 +222,7 @@ async function runEffect({ userId, jobId, tag, sourcePublicId, effect, publicId,
       if (!stored.ok) lastProblem = stored.reason; // maybe stored anyway: look for it
       const found = await finalizeResult(publicId);
       if (found.state === "ready") {
-        if (await complete(userId, jobId, found.result)) console.info(tag, "succeeded");
+        if (await complete(workspaceId, jobId, found.result)) console.info(tag, "succeeded");
         return;
       }
       if (found.state === "retry") lastProblem = found.reason;
@@ -233,10 +233,10 @@ async function runEffect({ userId, jobId, tag, sourcePublicId, effect, publicId,
   // Deadline: one last look, so a copy that landed just now still counts.
   const last = await finalizeResult(publicId);
   if (last.state === "ready") {
-    if (await complete(userId, jobId, last.result)) console.info(tag, "succeeded at the deadline");
+    if (await complete(workspaceId, jobId, last.result)) console.info(tag, "succeeded at the deadline");
     return;
   }
   const reason = `timed out after ${DEADLINE_MS / 1000} s${lastProblem ? ` (${lastProblem})` : ready ? "" : " (effect not ready)"}`;
   console.warn(tag, reason);
-  await fail(userId, jobId, reason);
+  await fail(workspaceId, jobId, reason);
 }

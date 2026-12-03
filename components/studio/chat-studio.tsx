@@ -313,7 +313,7 @@ export function ChatStudio({ chat, usage }: ChatStudioProps) {
         <ol ref={listRef} className={`relative -mx-1 space-y-6 px-1 xl:min-h-0 xl:flex-1 xl:overflow-y-auto ${thinScrollbar}`}>
           {messages.map((message) =>
             message.role === "user" ? (
-              <MessageBubble key={message.id} role="user" createdAt={message.createdAt}>
+              <MessageBubble key={message.id} role="user" createdAt={message.createdAt} author={message.author}>
                 {message.editOfAdId && (
                   <Tag tone="soft" icon={Pencil} size="sm" className="mb-2">
                     Edit of {labelFor(message.editOfAdId)}

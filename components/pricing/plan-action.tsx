@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { buttonStyles } from "@/components/ui/button";
 import type { PlanKey } from "@/lib/plans";
-import { ManagePlanButton, UpgradeButton } from "./checkout-button";
+import { CreateTeamButton, ManagePlanButton, UpgradeButton } from "./checkout-button";
 import { UpgradeLabel } from "./upgrade-label";
 import { viewer } from "./viewer";
 
@@ -19,10 +19,12 @@ function Label({ children }: { children: React.ReactNode }) {
  *   (Upgrade comes back here afterwards);
  * - Free: Free is "Current plan"; Pro opens Clerk's checkout drawer;
  * - Pro: Pro is "Current plan" with "Manage plan" (Clerk's drawer, to cancel); Free is included.
+ * - Team (plan 19): see `TeamAction`.
  * The plan comes from the session's Clerk Billing claims, read on the server per request.
  */
 export async function PlanAction({ plan }: { plan: PlanKey }) {
   const who = await viewer();
+  if (plan === "team" || plan === "free_team") return <TeamAction who={who} />;
 
   if (!who) {
     return plan === "free" ? (
@@ -36,7 +38,7 @@ export async function PlanAction({ plan }: { plan: PlanKey }) {
     );
   }
 
-  const current = who.entitlements.plan;
+  const current = who.personal.plan;
   if (plan === current) {
     return (
       <>
@@ -69,6 +71,62 @@ export async function PlanAction({ plan }: { plan: PlanKey }) {
     <>
       <UpgradeButton planId={planId} />
       <p className={note}>Billed monthly. Cancel any time.</p>
+    </>
+  );
+}
+
+/**
+ * The Team card's button (plan 19). A team, not a person, buys Team, and only its admins can:
+ * - signed out: sign up first, then come back here;
+ * - in Personal: create a team (it becomes the active workspace and this page reloads);
+ * - in a team on Team: "Current plan", and admins can manage it;
+ * - in a free team: admins open the checkout for the team; members are told to ask an admin.
+ */
+async function TeamAction({ who }: { who: Awaited<ReturnType<typeof viewer>> }) {
+  if (!who) {
+    return (
+      <Link href={`/sign-up?redirect_url=${encodeURIComponent("/pricing")}`} className={buttonStyles("secondary", FULL, "xl")}>
+        Get Started
+      </Link>
+    );
+  }
+  if (!who.team) {
+    return (
+      <>
+        <CreateTeamButton />
+        <p className={note}>Or switch to a team you&apos;re in, then upgrade it here.</p>
+      </>
+    );
+  }
+  if (who.team.plan === "team") {
+    return (
+      <>
+        <Label>Current plan</Label>
+        {who.team.isAdmin ? <ManagePlanButton payer="organization" /> : <p className={note}>Your team is on Team.</p>}
+      </>
+    );
+  }
+  if (!who.team.isAdmin) {
+    return (
+      <>
+        <Label>Ask a team admin</Label>
+        <p className={note}>Only a team admin can upgrade the team.</p>
+      </>
+    );
+  }
+  const planId = process.env.NEXT_PUBLIC_CLERK_TEAM_PLAN_ID;
+  if (!planId) {
+    return (
+      <>
+        <Label>Upgrade to Team</Label>
+        <p className={note}>Checkout isn&apos;t available right now.</p>
+      </>
+    );
+  }
+  return (
+    <>
+      <UpgradeButton planId={planId} payer="organization" />
+      <p className={note}>For the active team. Billed monthly. Cancel any time.</p>
     </>
   );
 }

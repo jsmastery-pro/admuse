@@ -29,6 +29,7 @@ import { credentials, describe, sdk, withTimeout } from "@/lib/cloudinary/client
 import { finalizeResult, resultPublicId } from "@/lib/cloudinary/generation";
 import { queueEdit, saveHeadline } from "@/lib/data/edits";
 import { queueFill } from "@/lib/data/renditions";
+import type { Caller } from "@/lib/data/types";
 import { getChat } from "@/lib/data/chats";
 import { claim, complete } from "@/lib/jobs/transitions";
 import { signedRenditionUrl } from "@/lib/cloudinary/urls";
@@ -43,6 +44,9 @@ const TIMEOUT_MS = 30_000;
 /** This script spends real generations only after asking; plan limits are `check:credits`'s job. */
 const NO_LIMIT = 1_000_000;
 
+/** The throwaway user in their Personal workspace (plan 19). */
+const personal = (userId: string): Caller => ({ userId, workspaceId: userId, kind: "personal" });
+
 let failures = 0;
 function report(ok: boolean, label: string, detail: string) {
   if (!ok) failures++;
@@ -54,11 +58,14 @@ async function queueJob(userId: string, photo: { publicId: string; assetId: stri
   const month = monthOf(new Date());
   // Both cases use the same throwaway user: insert it (and its month) only once.
   await prisma.user.createMany({ data: [{ id: userId }], skipDuplicates: true });
-  await prisma.usageMonth.createMany({ data: [{ userId, month }], skipDuplicates: true });
-  const chat = await prisma.chat.create({ data: { userId, title: "check:provider" } });
+  // Plan 19: the user's Personal workspace (its id is the user's id) owns the rows.
+  await prisma.workspace.createMany({ data: [{ id: userId, kind: "personal" }], skipDuplicates: true });
+  await prisma.usageMonth.createMany({ data: [{ workspaceId: userId, month }], skipDuplicates: true });
+  const chat = await prisma.chat.create({ data: { workspaceId: userId, userId, title: "check:provider" } });
   const asset = await prisma.asset.create({
     data: {
       chatId: chat.id,
+      workspaceId: userId,
       userId,
       kind: "upload",
       publicId: photo.publicId,
@@ -70,11 +77,12 @@ async function queueJob(userId: string, photo: { publicId: string; assetId: stri
     },
   });
   const message = await prisma.message.create({
-    data: { chatId: chat.id, userId, action: "generate", text: PROMPT, photoAssetId: asset.id, idempotencyKey: randomUUID() },
+    data: { chatId: chat.id, workspaceId: userId, userId, action: "generate", text: PROMPT, photoAssetId: asset.id, idempotencyKey: randomUUID() },
   });
   return prisma.generation.create({
     data: {
       chatId: chat.id,
+      workspaceId: userId,
       userId,
       messageId: message.id,
       action: "generate",
@@ -128,7 +136,7 @@ async function refusedEffects(userId: string) {
   });
 
   for (const [action, text] of [["background", ""], ["remove", "the shadow"]] as const) {
-    const queued = await queueEdit(userId, { chatId: source.chatId, adId: source.id, action, text, idempotencyKey: randomUUID(), limit: NO_LIMIT });
+    const queued = await queueEdit(personal(userId), { chatId: source.chatId, adId: source.id, action, text, idempotencyKey: randomUUID(), limit: NO_LIMIT });
     if (!queued.ok) {
       report(false, `${action}: queue`, queued.reason);
       continue;
@@ -231,7 +239,7 @@ async function realEdit(userId: string, cleanup: string[]) {
   });
   const sourceAsset = await prisma.asset.findUniqueOrThrow({ where: { generationId: source.id } });
 
-  const queued = await queueEdit(userId, {
+  const queued = await queueEdit(personal(userId), {
     chatId: source.chatId,
     adId: source.id,
     action: "edit",
@@ -285,7 +293,7 @@ async function realFill(userId: string, cleanup: string[]) {
   const sourceAsset = await prisma.asset.findUniqueOrThrow({ where: { generationId: source.id } });
   await saveHeadline(userId, source.chatId, source.id, "Cold brew, reimagined");
 
-  const queued = await queueFill(userId, { chatId: source.chatId, adId: source.id, idempotencyKey: randomUUID(), limit: NO_LIMIT });
+  const queued = await queueFill(personal(userId), { chatId: source.chatId, adId: source.id, idempotencyKey: randomUUID(), limit: NO_LIMIT });
   if (!queued.ok) return report(false, "Queue the fill", queued.reason);
   cleanup.push(resultPublicId(queued.jobId));
 
@@ -326,13 +334,13 @@ async function realFill(userId: string, cleanup: string[]) {
     console.log(`  saved ${file}`);
   }
 
-  const again = await queueFill(userId, { chatId: source.chatId, adId: source.id, idempotencyKey: randomUUID(), limit: NO_LIMIT });
+  const again = await queueFill(personal(userId), { chatId: source.chatId, adId: source.id, idempotencyKey: randomUUID(), limit: NO_LIMIT });
   const count = await prisma.generation.count({ where: { userId, action: "fill" } });
   report(again.ok && again.repeat && again.jobId === queued.jobId && count === 1, "Extending again reuses it: one fill, nothing re-run", `${count} fill job(s)`);
 }
 
 async function main() {
-  const userId = `check_provider_${randomUUID().slice(0, 8)}`;
+  const userId = `user_check_provider_${randomUUID().slice(0, 8)}`;
   const cleanup: string[] = [];
   try {
     await refusedStart(userId);
@@ -356,6 +364,8 @@ async function main() {
         );
       }
     }
+    // Workspace first (its rows cascade), then the person (RESTRICT while they authored rows).
+    await prisma.workspace.deleteMany({ where: { id: userId } });
     await prisma.user.deleteMany({ where: { id: userId } });
     console.log(`\nCleaned up ${cleanup.length} Cloudinary image(s) and the throwaway user.`);
     await prisma.$disconnect();

@@ -4,8 +4,8 @@
  * stored before any row is saved.
  *
  * Principle: never trust the client; the one holding the secret decides.
- *  - `signUpload` picks every parameter itself: the path under the caller's own
- *    prefix, `authenticated` (private), no overwrite, JPG/PNG/WebP only. The browser
+ *  - `signUpload` picks every parameter itself: the path under the caller's workspace
+ *    prefix (plan 19: a person's or a team's), `authenticated` (private), no overwrite, JPG/PNG/WebP only. The browser
  *    can't change any of them without breaking the signature.
  *  - `confirmUpload` refuses an id outside the caller's prefix without a network
  *    call, then reads the file's real type, format and size from the Admin API.
@@ -33,27 +33,32 @@ export const UPLOAD_FORMATS = ["jpg", "png", "webp"] as const;
 
 const ADMIN_TIMEOUT_MS = 10_000;
 
-/** Clerk ids are `user_` plus letters and digits; anything else never reaches a path. */
-const SafeUserId = z.string().regex(/^[A-Za-z0-9_]{1,64}$/);
+/** Clerk ids are `user_` or `org_` plus letters and digits; anything else never reaches a path. */
+const SafeWorkspaceId = z.string().regex(/^[A-Za-z0-9_]{1,64}$/);
 
-/** Where a user's photos live. The sweeper and account deletion work by this prefix. */
-export function uploadFolder(userId: string): string {
-  return `users/${SafeUserId.parse(userId)}/uploads`;
+/**
+ * Where a workspace's photos live (plan 19): `users/<userId>/uploads` for a person's
+ * Personal workspace (as before teams), `teams/<orgId>/uploads` for a team. The sweeper and
+ * deletion work by this prefix.
+ */
+export function uploadFolder(workspaceId: string): string {
+  const id = SafeWorkspaceId.parse(workspaceId);
+  return id.startsWith("org_") ? `teams/${id}/uploads` : `users/${id}/uploads`;
 }
 
-/** Is this public id one `signUpload` could have made for this user? (No network.) */
-export function isOwnUpload(userId: string, publicId: string): boolean {
-  const folder = `${uploadFolder(userId)}/`;
+/** Is this public id one `signUpload` could have made for this workspace? (No network.) */
+export function isOwnUpload(workspaceId: string, publicId: string): boolean {
+  const folder = `${uploadFolder(workspaceId)}/`;
   return publicId.startsWith(folder) && z.uuid().safeParse(publicId.slice(folder.length)).success;
 }
 
 /** What the browser posts to Cloudinary: the endpoint and the signed form fields. */
 export type SignedUpload = { url: string; fields: Record<string, string> };
 
-/** Sign one upload for this user. Local hashing only, no network call. Valid for 1 hour. */
-export function signUpload(userId: string): SignedUpload {
+/** Sign one upload into this workspace. Local hashing only, no network call. Valid for 1 hour. */
+export function signUpload(workspaceId: string): SignedUpload {
   const { cloudName, apiKey, apiSecret } = credentials();
-  const folder = uploadFolder(userId);
+  const folder = uploadFolder(workspaceId);
 
   // Every field except file, api_key and signature is signed (resource_type is in the URL).
   const params: Record<string, string> = {
@@ -107,8 +112,8 @@ export type ConfirmResult =
  * Is `publicId` this user's private product photo? Asks Cloudinary, never the browser:
  * size, format and asset id come from the Admin API's answer.
  */
-export async function confirmUpload(userId: string, publicId: string): Promise<ConfirmResult> {
-  if (!isOwnUpload(userId, publicId)) return { ok: false, reason: "not_found" };
+export async function confirmUpload(workspaceId: string, publicId: string): Promise<ConfirmResult> {
+  if (!isOwnUpload(workspaceId, publicId)) return { ok: false, reason: "not_found" };
 
   let answer: unknown;
   try {

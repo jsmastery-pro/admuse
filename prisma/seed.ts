@@ -191,7 +191,7 @@ function build(userId: string, chats: SampleChat[], now: Date) {
     const at = (minutesIn: number, ms = 0) => new Date(start + minutesIn * MINUTE + ms);
     const last = chat.turns[chat.turns.length - 1];
 
-    rows.chats.push({ id: chatId, userId, title: chat.title, createdAt: at(0), updatedAt: at(last.minutesIn) });
+    rows.chats.push({ id: chatId, workspaceId: userId, userId, title: chat.title, createdAt: at(0), updatedAt: at(last.minutesIn) });
 
     for (const turn of chat.turns) {
       const messageId = id(`message:${turn.key}`);
@@ -204,6 +204,7 @@ function build(userId: string, chats: SampleChat[], now: Date) {
         message: {
           id: messageId,
           chatId,
+          workspaceId: userId,
           userId,
           action: turn.editOf ? "edit" : "generate",
           text: turn.text,
@@ -221,6 +222,7 @@ function build(userId: string, chats: SampleChat[], now: Date) {
         rowsOfTurn.uploads.push({
           id: photoAssetId,
           chatId,
+          workspaceId: userId,
           userId,
           kind: "upload",
           publicId: publicId(turn.photo),
@@ -244,6 +246,7 @@ function build(userId: string, chats: SampleChat[], now: Date) {
         rowsOfTurn.generations.push({
           id: generationId,
           chatId,
+          workspaceId: userId,
           userId,
           messageId,
           action: turn.editOf ? "edit" : "generate",
@@ -268,6 +271,7 @@ function build(userId: string, chats: SampleChat[], now: Date) {
           rowsOfTurn.results.push({
             id: id(`result:${ad.key}`),
             chatId,
+            workspaceId: userId,
             userId,
             kind: "result",
             parentId: source,
@@ -293,7 +297,7 @@ function build(userId: string, chats: SampleChat[], now: Date) {
 async function seedAccount(userId: string, chats: SampleChat[], now: Date) {
   const rows = build(userId, chats, now);
 
-  const already = await prisma.chat.count({ where: { userId, id: { in: rows.chats.map((c) => c.id) } } });
+  const already = await prisma.chat.count({ where: { workspaceId: userId, id: { in: rows.chats.map((c) => c.id) } } });
   if (already > 0) {
     console.log(`${userId}: already seeded, nothing to do.`);
     return;
@@ -302,6 +306,8 @@ async function seedAccount(userId: string, chats: SampleChat[], now: Date) {
   await prisma.$transaction(
     async (tx) => {
       await tx.user.upsert({ where: { id: userId }, create: { id: userId }, update: {} });
+      // Plan 19: sample chats are Personal; a Personal workspace's id is the user's id.
+      await tx.workspace.upsert({ where: { id: userId }, create: { id: userId, kind: "personal" }, update: {} });
       await tx.chat.createMany({ data: rows.chats });
 
       // One counter row per month the jobs are charged to (the foreign key needs it, even for a
@@ -311,8 +317,8 @@ async function seedAccount(userId: string, chats: SampleChat[], now: Date) {
       for (const month of months) {
         const used = rows.usage.get(month) ?? 0;
         await tx.usageMonth.upsert({
-          where: { userId_month: { userId, month: new Date(month) } },
-          create: { userId, month: new Date(month), used },
+          where: { workspaceId_month: { workspaceId: userId, month: new Date(month) } },
+          create: { workspaceId: userId, month: new Date(month), used },
           update: { used: { increment: used } },
         });
       }

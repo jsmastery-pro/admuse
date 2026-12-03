@@ -2,23 +2,25 @@ import { connection } from "next/server";
 import { CalendarDays, Zap } from "lucide-react";
 import { Tag } from "@/components/ui/tag";
 import { ManagePlanButton, UpgradeButton } from "@/components/pricing/checkout-button";
-import { getEntitlements, requireUserId } from "@/lib/auth";
+import { getPersonalEntitlements, requireUserId } from "@/lib/auth";
 import { readProSubscription } from "@/lib/clerk/profile";
 import { formatDay, planDate } from "@/lib/plan-dates";
 import { divider, panel } from "./panel";
 
 /**
- * Plan, its date and the yellow button (plan 13). The plan is the session's Clerk
+ * Plan, its date and the yellow button (plan 13). The person's own plan, whichever team is
+ * active (plan 19). The plan is the session's Clerk
  * Billing claim; Pro's billing date is a Backend API read (8 s timeout); Free's date is
  * the next UTC month, when the limit resets.
  */
 export async function PlanPanel() {
   const userId = await requireUserId();
-  const entitlements = await getEntitlements();
+  const entitlements = await getPersonalEntitlements();
   const subscription = entitlements.plan === "pro" ? await readProSubscription(userId) : null;
   // The clock decides Free's reset date: read it per request (Cache Components).
   await connection();
-  const date = planDate(entitlements.plan, subscription, new Date());
+  // The person's own plan: Free or Pro (a team's plan lives in the team's settings, plan 19).
+  const date = planDate(entitlements.plan === "pro" ? "pro" : "free", subscription, new Date());
   const planId = process.env.NEXT_PUBLIC_CLERK_PRO_PLAN_ID;
 
   return (

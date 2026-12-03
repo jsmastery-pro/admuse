@@ -4,7 +4,7 @@
  *
  * The name depends on the whole chat (ads are numbered across it, versions across a
  * family), so it is worked out here, when the user clicks, with the same function the
- * studio uses (`labels.ts`). Scoped by `userId` (invariant 1): someone else's ad, a missing
+ * studio uses (`labels.ts`). Scoped by the workspace (invariant 1): another workspace's ad, a missing
  * one, an unfinished one and a malformed id are all null, and the route answers 404.
  */
 import { z } from "zod";
@@ -19,12 +19,12 @@ import { downloadName, nameAds } from "./labels";
  * plan 12) picks the full-resolution size; it defaults to the standard size, so a caller
  * that forgets it gives away nothing.
  */
-export async function getDownload(userId: string, adId: string, format: AdFormat, hd = false): Promise<string | null> {
+export async function getDownload(workspaceId: string, adId: string, format: AdFormat, hd = false): Promise<string | null> {
   if (!z.uuid().safeParse(adId).success) return null;
 
-  // The ad: a finished job of one of this user's messages (a fill has no message: not an ad).
+  // The ad: a finished job of one of this workspace's messages (a fill has no message: not an ad).
   const ad = await prisma.generation.findFirst({
-    where: { id: adId, userId, status: "succeeded", messageId: { not: null } },
+    where: { id: adId, workspaceId, status: "succeeded", messageId: { not: null } },
     select: {
       chatId: true,
       direction: true,
@@ -45,7 +45,7 @@ export async function getDownload(userId: string, adId: string, format: AdFormat
 
   // Every ad of its chat, in the studio's order, only to name this one.
   const chat = await prisma.chat.findFirst({
-    where: { id: ad.chatId, userId },
+    where: { id: ad.chatId, workspaceId },
     select: {
       title: true,
       messages: {

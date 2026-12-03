@@ -1,6 +1,6 @@
 /**
  * The 16:9 fill (plan 10): one generative fill per version, made once, then reused by every
- * 16:9 view, headline change and download. Every function takes `userId` (invariant 1).
+ * 16:9 view, headline change and download. Every function takes the workspace (invariant 1; plan 19).
  *
  * Principle: *let the database enforce "once"*. Code never reads "is there a fill?" and
  * then writes one (two presses at once would both see none). It just inserts. The partial
@@ -14,7 +14,9 @@ import { fillRequest } from "@/lib/actions/ad-direction";
 import { FILL_COST } from "@/lib/actions/fill";
 import { findVersion } from "./edits";
 import { PLACEHOLDER_PREFIX } from "./placeholders";
+import type { Caller } from "./types";
 import { charge, monthOf } from "./usage";
+import { ensureCaller } from "./workspaces";
 
 /** Invariant 10 for transactions (see lib/data/chats.ts). */
 const TX_LIMITS = { maxWait: 5_000, timeout: 10_000 };
@@ -49,26 +51,26 @@ class Refused extends Error {
  * The charge comes after the insert on purpose: a second press, a retry or a race hits P2002
  * on the insert, and the rollback takes nothing from the count, so "once" also means "paid once".
  */
-export async function queueFill(userId: string, input: NewFill): Promise<QueueFillResult> {
+export async function queueFill(caller: Caller, input: NewFill): Promise<QueueFillResult> {
+  const { userId, workspaceId } = caller;
   const { chatId, adId, idempotencyKey, limit } = input;
   let sourceId: string | null = null;
   try {
     const job = await prisma.$transaction(async (tx) => {
-      const user = await tx.user.findUnique({ where: { id: userId }, select: { deletedAt: true } });
-      if (!user) throw new Refused("not_found");
-      if (user.deletedAt) throw new Refused("account_deleted");
+      if (!(await ensureCaller(tx, caller))) throw new Refused("account_deleted");
 
-      const source = await findVersion(tx, userId, chatId, adId);
+      const source = await findVersion(tx, workspaceId, chatId, adId);
       if (!source) throw new Refused("not_found");
       if (source.publicId.startsWith(PLACEHOLDER_PREFIX)) throw new Refused("sample");
       sourceId = source.id;
 
       const month = monthOf(new Date());
       // The job's foreign key needs the month's row before the insert; the charge comes after it.
-      await tx.usageMonth.createMany({ data: [{ userId, month }], skipDuplicates: true });
+      await tx.usageMonth.createMany({ data: [{ workspaceId, month }], skipDuplicates: true });
       const job = await tx.generation.create({
         data: {
           chatId,
+          workspaceId,
           userId,
           messageId: null,
           action: "fill",
@@ -81,7 +83,7 @@ export async function queueFill(userId: string, input: NewFill): Promise<QueueFi
         },
         select: { id: true, status: true },
       });
-      if (!(await charge(tx, userId, month, FILL_COST, limit))) throw new Refused("over_limit");
+      if (!(await charge(tx, workspaceId, month, FILL_COST, limit))) throw new Refused("over_limit");
       return job;
     }, TX_LIMITS);
     return { ok: true, jobId: job.id, status: job.status, repeat: false };
@@ -90,10 +92,10 @@ export async function queueFill(userId: string, input: NewFill): Promise<QueueFi
     if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") || !sourceId) throw error;
 
     // This press was already saved, or the version already has a live or finished fill.
-    // Both lookups are scoped by userId, so a key can never reach another user's job.
+    // Both lookups are scoped by workspaceId, so a key can never reach another workspace's job.
     const existing = await prisma.generation.findFirst({
       where: {
-        userId,
+        workspaceId,
         action: "fill",
         OR: [{ idempotencyKey }, { sourceAssetId: sourceId, status: { in: ["queued", "running", "succeeded"] } }],
       },

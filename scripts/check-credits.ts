@@ -10,24 +10,42 @@
  * in a saved chat. After each case the ledger
  * must balance: `used` equals the cost of the month's jobs that haven't failed.
  *
- * Each case uses its own throwaway users and deletes them at the end (foreign keys cascade).
+ * Plan 19 adds teams: teammates racing on one shared pool, a team without the Team plan,
+ * and a team charge that leaves the person's own count alone.
+ *
+ * Each case uses its own throwaway users and deletes them at the end: their workspaces first
+ * (foreign keys cascade), then the User rows.
  */
 import "dotenv/config";
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
-import { createChatWithPhoto } from "@/lib/data/chats";
-import { queueEdit } from "@/lib/data/edits";
-import { queueFill } from "@/lib/data/renditions";
-import { queueRetry, queueRound } from "@/lib/data/rounds";
+import * as chats from "@/lib/data/chats";
+import * as edits from "@/lib/data/edits";
+import * as renditions from "@/lib/data/renditions";
+import * as rounds_ from "@/lib/data/rounds";
+import type { Caller } from "@/lib/data/types";
 import { PLACEHOLDER_PREFIX } from "@/lib/data/placeholders";
 import { monthOf } from "@/lib/data/usage";
 import { claim, complete, fail } from "@/lib/jobs/transitions";
 import { entitlementsFrom } from "@/lib/entitlements";
+import { PLANS } from "@/lib/plans";
 
 const MONTH = monthOf(new Date());
 const LAST_MONTH = new Date(Date.UTC(MONTH.getUTCFullYear(), MONTH.getUTCMonth() - 1, 1));
-const FREE = entitlementsFrom(() => false);
-const PRO = entitlementsFrom(() => true);
+const FREE = entitlementsFrom(() => false, "personal");
+const PRO = entitlementsFrom(() => true, "personal");
+
+/** A person in their own Personal workspace (plan 19: its id is their user id). */
+const me = (userId: string): Caller => ({ userId, workspaceId: userId, kind: "personal" });
+/** A person in a team. */
+const inTeam = (userId: string, orgId: string): Caller => ({ userId, workspaceId: orgId, kind: "team" });
+
+// The cases before plan 19 act in Personal: these take a user id, as they did.
+const createChatWithPhoto = (userId: string, input: chats.NewChat) => chats.createChatWithPhoto(me(userId), input);
+const queueEdit = (userId: string, input: Parameters<typeof edits.queueEdit>[1]) => edits.queueEdit(me(userId), input);
+const queueFill = (userId: string, input: Parameters<typeof renditions.queueFill>[1]) => renditions.queueFill(me(userId), input);
+const queueRound = (userId: string, input: rounds_.NewRound) => rounds_.queueRound(me(userId), input);
+const queueRetry = (userId: string, input: rounds_.NewRetry) => rounds_.queueRetry(me(userId), input);
 
 let failures = 0;
 function report(ok: boolean, label: string, detail: string) {
@@ -35,7 +53,9 @@ function report(ok: boolean, label: string, detail: string) {
   console.log(`${ok ? "✅" : "❌"} ${label} — ${detail}`);
 }
 
-const newUser = () => `credits_${randomUUID()}`;
+/** Clerk-shaped ids: a Personal workspace's id must start with `user_` (a CHECK, plan 19). */
+const newUser = () => `user_credits_${randomUUID().replaceAll("-", "")}`;
+const newTeam = () => `org_credits_${randomUUID().replaceAll("-", "")}`;
 
 /** A photo `confirmUpload` would have returned. No file exists: nothing here reads it. */
 const photo = (userId: string) => {
@@ -44,28 +64,31 @@ const photo = (userId: string) => {
 };
 
 /** Start the user at `used` generations this month (a row, as earlier presses would have left). */
-async function startAt(userId: string, used: number) {
-  await prisma.user.createMany({ data: [{ id: userId }], skipDuplicates: true });
+async function startAt(workspaceId: string, used: number) {
+  const kind = workspaceId.startsWith("org_") ? "team" : "personal";
+  if (kind === "personal") await prisma.user.createMany({ data: [{ id: workspaceId }], skipDuplicates: true });
+  await prisma.workspace.createMany({ data: [{ id: workspaceId, kind }], skipDuplicates: true });
   await prisma.usageMonth.upsert({
-    where: { userId_month: { userId, month: MONTH } },
-    create: { userId, month: MONTH, used },
+    where: { workspaceId_month: { workspaceId, month: MONTH } },
+    create: { workspaceId, month: MONTH, used },
     update: { used },
   });
 }
 
-const usedIn = async (userId: string, month = MONTH) =>
-  (await prisma.usageMonth.findUnique({ where: { userId_month: { userId, month } } }))?.used ?? 0;
+/** A workspace's count this month (a person's Personal id, or a team's). */
+const usedIn = async (workspaceId: string, month = MONTH) =>
+  (await prisma.usageMonth.findUnique({ where: { workspaceId_month: { workspaceId, month } } }))?.used ?? 0;
 
 /**
- * The ledger for one user and month: `used` must equal the cost of every job charged to that
- * month that hasn't failed, plus `base` (the count the case started at, with no jobs behind it).
+ * The ledger for one workspace and month: `used` must equal the cost of every job charged to
+ * that month that hasn't failed, plus `base` (the count the case started at, with no jobs behind it).
  */
-async function balanced(userId: string, base: number, month = MONTH) {
+async function balanced(workspaceId: string, base: number, month = MONTH) {
   const jobs = await prisma.generation.aggregate({
-    where: { userId, usageMonth: month, status: { not: "failed" } },
+    where: { workspaceId, usageMonth: month, status: { not: "failed" } },
     _sum: { cost: true },
   });
-  const used = await usedIn(userId, month);
+  const used = await usedIn(workspaceId, month);
   const ledger = base + (jobs._sum.cost ?? 0);
   return { ok: used === ledger, detail: `used ${used}, ledger ${ledger}` };
 }
@@ -84,14 +107,20 @@ async function finishedAd(userId: string) {
   return { chatId: saved.chatId, adId };
 }
 
-async function run(name: string, users: string[], body: () => Promise<void>) {
+/** Run a case, then delete its workspaces (rows cascade) and its people (user and team ids). */
+async function run(name: string, ids: string[], body: () => Promise<void>) {
   try {
     await body();
   } catch (error) {
     report(false, name, `crashed: ${error instanceof Error ? error.message : String(error)}`);
   } finally {
-    await prisma.user.deleteMany({ where: { id: { in: users } } });
+    await cleanUp(ids);
   }
+}
+
+async function cleanUp(ids: string[]) {
+  await prisma.workspace.deleteMany({ where: { id: { in: ids } } });
+  await prisma.user.deleteMany({ where: { id: { in: ids } } });
 }
 
 /* The cases */
@@ -131,7 +160,7 @@ async function doubleClick() {
       `chats ${chats}, repeat=${second.ok && second.repeat}, used ${await usedIn(user)}`,
     );
     // A retry after the month is full still finds its chat: the key wins over the limit.
-    await prisma.usageMonth.update({ where: { userId_month: { userId: user, month: MONTH } }, data: { used: 10 } });
+    await prisma.usageMonth.update({ where: { workspaceId_month: { workspaceId: user, month: MONTH } }, data: { used: 10 } });
     const retry = await generate(user, 10, 2, key);
     report(
       retry.ok && retry.repeat && first.ok && retry.chatId === first.chatId && (await usedIn(user)) === 10,
@@ -259,9 +288,9 @@ async function refundToChargedMonth() {
     if (!saved.ok) throw new Error(saved.reason);
     const [a] = saved.jobIds;
     // Pretend the press happened last month: move the job and its charge there.
-    await prisma.usageMonth.create({ data: { userId: user, month: LAST_MONTH, used: 1 } });
+    await prisma.usageMonth.create({ data: { workspaceId: user, month: LAST_MONTH, used: 1 } });
     await prisma.generation.update({ where: { id: a }, data: { usageMonth: LAST_MONTH } });
-    await prisma.usageMonth.update({ where: { userId_month: { userId: user, month: MONTH } }, data: { used: { decrement: 1 } } });
+    await prisma.usageMonth.update({ where: { workspaceId_month: { workspaceId: user, month: MONTH } }, data: { used: { decrement: 1 } } });
 
     await fail(user, a, "refused: after midnight");
     report(
@@ -323,7 +352,7 @@ async function rounds() {
       `jobs ${jobs.length}, message text "${newMessage.text}"`,
     );
 
-    await prisma.usageMonth.update({ where: { userId_month: { userId: user, month: MONTH } }, data: { used: 9 } });
+    await prisma.usageMonth.update({ where: { workspaceId_month: { workspaceId: user, month: MONTH } }, data: { used: 9 } });
     const before = await prisma.message.count({ where: { userId: user } });
     const over = await round(user, chat.chatId, 10);
     report(
@@ -331,7 +360,7 @@ async function rounds() {
       "(m) a round that doesn't fit is refused and writes nothing",
       `${over.ok ? "ok" : over.reason}, used ${await usedIn(user)}`,
     );
-    await prisma.usageMonth.update({ where: { userId_month: { userId: user, month: MONTH } }, data: { used: 4 } });
+    await prisma.usageMonth.update({ where: { workspaceId_month: { workspaceId: user, month: MONTH } }, data: { used: 4 } });
 
     await startAt(other, 0);
     const foreign = await round(other, chat.chatId, 10);
@@ -423,11 +452,102 @@ async function retries() {
     const foreign = newUser();
     await startAt(foreign, 0);
     const stolen = await queueRetry(foreign, { chatId: chat.chatId, messageId, idempotencyKey: randomUUID(), limit: 10 });
-    await prisma.user.deleteMany({ where: { id: foreign } });
+    await cleanUp([foreign]);
     report(!stolen.ok && stolen.reason === "not_found", "(n) Retry on someone else's reply is not found", stolen.ok ? "ok" : stolen.reason);
 
     const ledger = await balanced(user, 0);
     report(ledger.ok, "(j) ledger balances after retries", ledger.detail);
+  });
+}
+
+/* Plan 19: teams share one pool */
+
+async function teamPool() {
+  const [a, b, team] = [newUser(), newUser(), newTeam()];
+  await run("team pool", [team, a, b], async () => {
+    // Room for exactly two Generates of 2 on Team's 600; five presses at once from two teammates.
+    await startAt(team, PLANS.team.generationsPerMonth - 4);
+    const presses = await Promise.all(
+      Array.from({ length: 5 }, (_, i) =>
+        chats.createChatWithPhoto(inTeam(i % 2 === 0 ? a : b, team), {
+          photo: photo(team),
+          prompt: "Team launch",
+          variations: 2,
+          idempotencyKey: randomUUID(),
+          limit: PLANS.team.generationsPerMonth,
+        }),
+      ),
+    );
+    const accepted = presses.filter((press) => press.ok).length;
+    const refused = presses.filter((press) => !press.ok && press.reason === "over_limit").length;
+    report(
+      accepted === 2 && refused === 3 && (await usedIn(team)) === PLANS.team.generationsPerMonth,
+      "(t1) five teammate presses at once on one pool: two fit, the pool stops at 600",
+      `${accepted} accepted, ${refused} refused, used ${await usedIn(team)}`,
+    );
+    const ledger = await balanced(team, PLANS.team.generationsPerMonth - 4);
+    report(ledger.ok, "(t2) the team's ledger balances", ledger.detail);
+
+    // Any member can retry a teammate's failed ad; someone outside the team can't see it.
+    const chat = presses.find((press) => press.ok);
+    if (!chat?.ok) throw new Error("fixture: no team chat");
+    // The fail refunds 1 (600 → 599), so the retry's 1 fits again.
+    const [first] = chat.jobIds;
+    await fail(team, first, "check:credits fixture");
+    const messageId = (await prisma.generation.findUniqueOrThrow({ where: { id: first }, select: { messageId: true } })).messageId!;
+    const pressedBy = (await prisma.message.findUniqueOrThrow({ where: { id: messageId }, select: { userId: true } })).userId;
+    const teammate = pressedBy === a ? b : a;
+    const retried = await rounds_.queueRetry(inTeam(teammate, team), { chatId: chat.chatId, messageId, idempotencyKey: randomUUID(), limit: 600 });
+    const outsider = newUser();
+    await startAt(outsider, 0);
+    const fromOutside = await rounds_.queueRetry(me(outsider), { chatId: chat.chatId, messageId, idempotencyKey: randomUUID(), limit: 10 });
+    const fromPersonal = await rounds_.queueRetry(me(teammate), { chatId: chat.chatId, messageId, idempotencyKey: randomUUID(), limit: 10 });
+    await cleanUp([outsider]);
+    report(
+      retried.ok && !fromOutside.ok && fromOutside.reason === "not_found" && !fromPersonal.ok && fromPersonal.reason === "not_found",
+      "(t3) a teammate retries another's failed ad; from outside the team, or from Personal, it's not found",
+      `teammate ${retried.ok ? "ok" : retried.reason}, outsider ${fromOutside.ok ? "ok" : fromOutside.reason}, own Personal ${fromPersonal.ok ? "ok" : fromPersonal.reason}`,
+    );
+  });
+}
+
+async function freeTeam() {
+  const [a, team] = [newUser(), newTeam()];
+  await run("free team", [team, a], async () => {
+    const press = await chats.createChatWithPhoto(inTeam(a, team), {
+      photo: photo(team),
+      prompt: "Free team try",
+      variations: 2,
+      idempotencyKey: randomUUID(),
+      limit: PLANS.free_team.generationsPerMonth,
+    });
+    const chatsInTeam = await prisma.chat.count({ where: { workspaceId: team } });
+    report(
+      !press.ok && press.reason === "over_limit" && chatsInTeam === 0 && (await usedIn(team)) === 0,
+      "(t4) a team without the Team plan can't generate, and nothing is saved",
+      `${press.ok ? "ok" : press.reason}, team chats ${chatsInTeam}, used ${await usedIn(team)}`,
+    );
+  });
+}
+
+async function teamAndPersonalApart() {
+  const [a, team] = [newUser(), newTeam()];
+  await run("team and personal apart", [team, a], async () => {
+    await startAt(a, 3);
+    const inTheTeam = await chats.createChatWithPhoto(inTeam(a, team), {
+      photo: photo(team),
+      prompt: "Team ad",
+      variations: 2,
+      idempotencyKey: randomUUID(),
+      limit: PLANS.team.generationsPerMonth,
+    });
+    const personalChats = await chats.listChats(a);
+    const teamChats = await chats.listChats(team);
+    report(
+      inTheTeam.ok && (await usedIn(team)) === 2 && (await usedIn(a)) === 3 && personalChats.length === 0 && teamChats.length === 1,
+      "(t5) a team charge leaves the person's own count and chat list alone",
+      `team used ${await usedIn(team)}, own used ${await usedIn(a)}, own chats ${personalChats.length}, team chats ${teamChats.length}`,
+    );
   });
 }
 
@@ -444,6 +564,9 @@ async function main() {
   await rounds();
   await roundSizes();
   await retries();
+  await teamPool();
+  await freeTeam();
+  await teamAndPersonalApart();
   console.log(failures === 0 ? "\ncheck:credits ok" : `\ncheck:credits: ${failures} failed`);
   process.exitCode = failures === 0 ? 0 : 1;
 }

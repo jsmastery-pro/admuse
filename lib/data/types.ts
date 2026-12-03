@@ -2,9 +2,21 @@
  * The studio's data contract: what the UI receives, not how it is stored.
  *
  * Components import only these types. Pages get values from the functions in
- * `lib/data/` (every one takes `userId`), which run Prisma queries and map rows
- * onto these shapes. Storage can change without any component changing.
+ * `lib/data/` (every one takes the workspace, plan 19), which run Prisma queries and map
+ * rows onto these shapes. Storage can change without any component changing.
  */
+
+/**
+ * Who is asking, and in which workspace (plan 19). Built by `requireWorkspace()` from the
+ * session, never from anything the browser sends.
+ */
+export type Caller = {
+  /** The person (Clerk user id): who did it. */
+  userId: string;
+  /** Who owns it: the person's own id in Personal, the Clerk organization id in a team. */
+  workspaceId: string;
+  kind: "personal" | "team";
+};
 
 /** The life of one generation (invariant 4: it only moves forward). */
 export type AdStatus = "queued" | "running" | "succeeded" | "failed";
@@ -64,6 +76,10 @@ export type ProductPhoto = {
 export type UserMessage = {
   id: string;
   role: "user";
+  /** Who sent it (Clerk user id). The page turns it into a name in team chats (plan 19). */
+  authorId: string;
+  /** Team chats only: the sender as Clerk shows them, read per request. */
+  author?: { name: string; imageUrl: string | null };
   /** ISO 8601. */
   createdAt: string;
   text: string;
@@ -108,10 +124,12 @@ export type Chat = {
 
 /** This month's generations: used counts every ad that hasn't failed (failures are refunded). */
 export type Usage = {
-  /** The plan Clerk Billing says the user is on (plan 12). */
-  plan: "free" | "pro";
-  /** "Free" or "Pro". */
+  /** The plan Clerk Billing says this workspace is on (plans 12 and 19). */
+  plan: "free" | "pro" | "free_team" | "team";
+  /** "Free", "Pro", "Free team" or "Team". */
   planName: string;
+  /** A person's own count, or a team's shared one. */
+  for: "personal" | "team";
   used: number;
   limit: number;
   /** Most variations one prompt may ask for. */

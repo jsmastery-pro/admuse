@@ -11,6 +11,12 @@ datasource db {
   provider = "postgresql"
 }
 
+/// A person's own space or a team (a Clerk organization), plan 19.
+enum WorkspaceKind {
+  personal
+  team
+}
+
 enum MessageAction {
   generate
   edit
@@ -39,10 +45,27 @@ enum GenerationStatus {
   failed
 }
 
+/// A person (id = Clerk user id): who did something. Never deleted once they have written
+/// anything, only tombstoned (deletedAt), so team rows they wrote keep their author (plan 19).
 model User {
   id        String    @id
   createdAt DateTime  @default(now()) @db.Timestamptz
   deletedAt DateTime? @db.Timestamptz
+
+  chats       Chat[]
+  messages    Message[]
+  assets      Asset[]
+  generations Generation[]
+}
+
+/// Who owns the data (plan 19): a person's Personal space (id = their Clerk user id) or a team
+/// (id = the Clerk organization id). Every ownership check filters by it; deleting it deletes
+/// everything inside. Members and roles live in Clerk, never here.
+model Workspace {
+  id        String        @id
+  kind      WorkspaceKind
+  createdAt DateTime      @default(now()) @db.Timestamptz
+  deletedAt DateTime?     @db.Timestamptz
 
   chats       Chat[]
   messages    Message[]
@@ -53,26 +76,31 @@ model User {
 
 model Chat {
   id              String   @id @default(uuid(7)) @db.Uuid
+  workspaceId     String
+  /// Who started it.
   userId          String
   title           String
   selectedAssetId String?  @db.Uuid
   createdAt       DateTime @default(now()) @db.Timestamptz
   updatedAt       DateTime @default(now()) @db.Timestamptz
 
-  user          User   @relation(fields: [userId], references: [id], onDelete: Cascade)
-  selectedAsset Asset? @relation("SelectedAsset", fields: [selectedAssetId, id], references: [id, chatId], onDelete: NoAction, onUpdate: NoAction)
+  workspace     Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user          User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+  selectedAsset Asset?    @relation("SelectedAsset", fields: [selectedAssetId, id], references: [id, chatId], onDelete: NoAction, onUpdate: NoAction)
 
   messages    Message[]
   assets      Asset[]      @relation("ChatAssets")
   generations Generation[]
 
-  @@unique([id, userId])
-  @@index([userId, updatedAt(sort: Desc)])
+  @@unique([id, workspaceId])
+  @@index([workspaceId, updatedAt(sort: Desc)])
 }
 
 model Message {
   id             String        @id @default(uuid(7)) @db.Uuid
   chatId         String        @db.Uuid
+  workspaceId    String
+  /// Who sent it.
   userId         String
   action         MessageAction
   text           String?
@@ -81,20 +109,23 @@ model Message {
   idempotencyKey String
   createdAt      DateTime      @default(now()) @db.Timestamptz
 
-  user        User   @relation(fields: [userId], references: [id], onDelete: Cascade)
-  chat        Chat   @relation(fields: [chatId, userId], references: [id, userId], onDelete: NoAction, onUpdate: NoAction)
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user        User      @relation(fields: [userId], references: [id], onDelete: Restrict)
+  chat        Chat      @relation(fields: [chatId, workspaceId], references: [id, workspaceId], onDelete: NoAction, onUpdate: NoAction)
   photoAsset  Asset? @relation("MessagePhoto", fields: [photoAssetId, chatId], references: [id, chatId], onDelete: NoAction, onUpdate: NoAction)
   sourceAsset Asset? @relation("MessageSource", fields: [sourceAssetId, chatId], references: [id, chatId], onDelete: NoAction, onUpdate: NoAction)
 
   generations Generation[]
 
-  @@unique([userId, idempotencyKey])
+  @@unique([workspaceId, idempotencyKey])
   @@index([chatId, createdAt])
 }
 
 model Asset {
   id                String    @id @default(uuid(7)) @db.Uuid
   chatId            String    @db.Uuid
+  workspaceId       String
+  /// Who uploaded it, or pressed the button that made it.
   userId            String
   kind              AssetKind
   parentId          String?   @db.Uuid
@@ -108,8 +139,9 @@ model Asset {
   headline          String?
   createdAt         DateTime  @default(now()) @db.Timestamptz
 
-  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
-  chat       Chat        @relation("ChatAssets", fields: [chatId, userId], references: [id, userId], onDelete: NoAction, onUpdate: NoAction)
+  workspace  Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user       User        @relation(fields: [userId], references: [id], onDelete: Restrict)
+  chat       Chat        @relation("ChatAssets", fields: [chatId, workspaceId], references: [id, workspaceId], onDelete: NoAction, onUpdate: NoAction)
   parent     Asset?      @relation("AssetTree", fields: [parentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   children   Asset[]     @relation("AssetTree")
   generation Generation? @relation("GenerationResult", fields: [generationId], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -125,6 +157,8 @@ model Asset {
 model Generation {
   id             String           @id @default(uuid(7)) @db.Uuid
   chatId         String           @db.Uuid
+  workspaceId    String
+  /// Who pressed.
   userId         String
   messageId      String?          @db.Uuid
   action         GenerationAction
@@ -143,26 +177,28 @@ model Generation {
   startedAt      DateTime?        @db.Timestamptz
   finishedAt     DateTime?        @db.Timestamptz
 
-  user        User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  chat        Chat       @relation(fields: [chatId, userId], references: [id, userId], onDelete: NoAction, onUpdate: NoAction)
+  workspace   Workspace  @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user        User       @relation(fields: [userId], references: [id], onDelete: Restrict)
+  chat        Chat       @relation(fields: [chatId, workspaceId], references: [id, workspaceId], onDelete: NoAction, onUpdate: NoAction)
   message     Message?   @relation(fields: [messageId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   sourceAsset Asset      @relation("GenerationSource", fields: [sourceAssetId, chatId], references: [id, chatId], onDelete: NoAction, onUpdate: NoAction)
-  usage       UsageMonth @relation(fields: [userId, usageMonth], references: [userId, month], onDelete: NoAction, onUpdate: NoAction)
+  usage       UsageMonth @relation(fields: [workspaceId, usageMonth], references: [workspaceId, month], onDelete: NoAction, onUpdate: NoAction)
   result      Asset?     @relation("GenerationResult")
 
-  @@unique([userId, idempotencyKey])
+  @@unique([workspaceId, idempotencyKey])
   @@index([messageId])
   @@index([createdAt], map: "Generation_live_createdAt_idx", where: raw("status = ANY (ARRAY['queued'::\"GenerationStatus\", 'running'::\"GenerationStatus\"])"))
   @@unique([sourceAssetId, action], map: "Generation_one_rendition_key", where: raw("action = ANY (ARRAY['fill'::\"GenerationAction\", 'upscale'::\"GenerationAction\"]) AND status = ANY (ARRAY['queued'::\"GenerationStatus\", 'running'::\"GenerationStatus\", 'succeeded'::\"GenerationStatus\"])"))
 }
 
+/// One workspace's generations in one UTC month: a team's members share it (plan 19).
 model UsageMonth {
-  userId String
-  month  DateTime @db.Date
-  used   Int      @default(0)
+  workspaceId String
+  month       DateTime @db.Date
+  used        Int      @default(0)
 
-  user        User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace   Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
   generations Generation[]
 
-  @@id([userId, month])
+  @@id([workspaceId, month])
 }
