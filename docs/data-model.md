@@ -3,6 +3,11 @@
 Status: agreed with the user on 2026-11-27 in a design session. No tables exist yet; the database plan builds this.
 Change it only with the user, and with a migration.
 
+**Plan 19 (teams, 2026-12-03):** a `Workspace` now owns every chat, message, asset, job and monthly counter: a person's
+Personal workspace (id = their Clerk user id) or a team (id = the Clerk organization id). `userId` on those rows only
+says who did it. Migration `teams` added it by expand → backfill → contract; every existing row became its author's
+Personal data. Where this document says "the user" owns something, read "the workspace".
+
 **Principle:** one source of truth for each fact, and the database itself enforces every rule it can
 (foreign keys, CHECKs, unique and partial indexes). Code bugs then show up as refused writes, not as wrong data.
 
@@ -11,7 +16,8 @@ Change it only with the user, and with a migration.
 | Thing | Lives in | Notes |
 |---|---|---|
 | Who the user is (email, name, avatar) | **Clerk** | We keep only the Clerk id, for foreign keys. |
-| Their plan (Free, Pro) | **Clerk Billing** | Never copied. `lib/entitlements.ts` turns `has()` into numbers each time: the plan picks `lib/plans.ts`'s limits, Pro features come from `has({ feature })` (plan 12). `npm run check:billing` keeps Clerk and `lib/plans.ts` in step. |
+| Teams, their members and roles | **Clerk Organizations** | Never copied. The active team comes from the session (`requireWorkspace()`); names are read per request (`lib/clerk/members.ts`). |
+| Their plan (Free, Pro; a team's free or Team) | **Clerk Billing** | Never copied. `lib/entitlements.ts` turns `has()` into numbers each time: the plan picks `lib/plans.ts`'s limits, Pro features come from `has({ feature })` (plan 12). `npm run check:billing` keeps Clerk and `lib/plans.ts` in step. |
 | Chats | Postgres `Chat` | Title, owner, selected image. |
 | What the user asked | Postgres `Message` | One row per prompt or paid pill. |
 | Images | Pixels in **Cloudinary**, one row each in `Asset` | Ids and sizes, never URLs. |
@@ -133,6 +139,22 @@ All ids are uuid v7 (time-ordered, so new rows sit together in the index), excep
 - Upserted inside the first write that needs it (creating the first chat). No webhook is needed to create it.
 - Never holds email, name or plan.
 - Every write refuses a user whose `deletedAt` is set.
+
+### Workspace (plan 19)
+
+| Column | Type | Rule |
+|---|---|---|
+| `id` | text PK | The Clerk user id (Personal) or organization id (team). CHECK `Workspace_id_matches_kind`: `user_…` is personal, `org_…` is team. |
+| `kind` | enum `personal`, `team` | |
+| `createdAt` | timestamptz | `now()` |
+| `deletedAt` | timestamptz, nullable | Set with the person's tombstone (§6); every write and job start refuses it. |
+
+- Inserted with the first write into it (`ensureCaller`), like `User`.
+- Chat, Message, Asset, Generation and UsageMonth carry `workspaceId` (FK, `ON DELETE CASCADE`). The "same chat" keys
+  are `(chatId, workspaceId) → Chat(id, workspaceId)`, so no row can sit in another workspace's chat.
+- `UsageMonth` is keyed `(workspaceId, month)`: a team's members share one counter. Idempotency keys are unique per workspace.
+- `userId` on Chat, Message, Asset and Generation is the author, `ON DELETE RESTRICT`: a person who wrote in a team is
+  tombstoned, never deleted.
 
 ### Chat
 
@@ -270,14 +292,18 @@ Our own **Delete account** button (`/profile/settings`, plan 13) runs a tombston
 a failure leaves the user signed in and able to press Delete again, and it needs no public route or signing secret.
 Clerk's own delete section is hidden. Deletions made in the Clerk Dashboard are not caught yet (a webhook follow-up).
 
-0. Refused while the user is on Pro (Clerk doesn't document what deleting a paying user does to the subscription).
-1. `[tx]` Refuse if any Generation is queued or running; otherwise upsert the User row and set `deletedAt`. From now
+Plan 19: what is deleted is the person's **Personal workspace**. Their `User` row stays as a tombstone, so chats they
+wrote in teams stay with the team (shown as "Former member"). Deleting a team is not built yet (Clerk's admin delete is off).
+
+0. Refused while the user is on Pro (Clerk doesn't document what deleting a paying user does to the subscription), and
+   while they are the only admin of a team (Clerk Backend API; a team with no admin can't manage members or billing).
+1. `[tx]` Refuse if any Personal Generation is queued or running; otherwise upsert the User and Personal Workspace rows and set both `deletedAt`. From now
    on, writes and job starts refuse this user. A job committed at the same moment never starts: `claim()` refuses a
    tombstoned user.
 2. `[net]` Delete their Cloudinary files: the prefix `users/<id>/uploads/` (also photos never sent), then every
    `Asset.publicId` and `generations/<id>` for every Generation, including failed ones, as both `authenticated`
    and `upload` (a result whose rename failed is still `upload`). Deleting is idempotent.
-3. `[tx]` Delete the User row (only if tombstoned). Foreign keys cascade from User to Chat, UsageMonth, Message, Asset and Generation.
+3. `[tx]` Delete the Personal Workspace row (only if tombstoned). Foreign keys cascade from it to Chat, UsageMonth, Message, Asset and Generation. The User row stays.
 4. `[net]` Delete the Clerk user; a 404 counts as done. The browser then leaves for sign-up.
 
 A crash after any step leaves a state the next press finishes; `npm run check:delete` proves it with a throwaway Clerk user.

@@ -31,11 +31,11 @@ export default function PricingPage() {
 
       {/* The design's frame sits about 32 px inside the header's edges, like sign-in. */}
       <main className="flex flex-1 flex-col lg:mx-8 xl:mt-12">
-        {/* Plan 19: three plans. The intro sits above them until 1280 px, then beside them. */}
-        <CornerFrame size="lg" className="grid gap-6 px-4 py-10 md:grid-cols-2 md:px-6 lg:grid-cols-3 lg:py-12 xl:grid-cols-4">
+        {/* Plan 19: three plans. The intro sits above them (title, then the photo beside it), so each card keeps the width it was drawn at. */}
+        <CornerFrame size="lg" className="grid gap-6 px-4 py-10 md:grid-cols-2 md:px-6 lg:grid-cols-3 lg:py-12">
           <section
             aria-labelledby="pricing-title"
-            className="grid content-start gap-10 md:col-span-2 md:grid-cols-2 lg:col-span-3 xl:col-span-1 xl:grid-cols-1"
+            className="grid content-start gap-10 md:col-span-2 md:grid-cols-2 md:items-center lg:col-span-3"
           >
             <div>
               <Tag tone="mint" size="lg">
@@ -55,7 +55,7 @@ export default function PricingPage() {
             </div>
 
             {/* Hidden on phones, so the plans come first on a small screen. */}
-            <CornerFrame size="lg" className="hidden aspect-square w-full max-w-96 p-4 md:block">
+            <CornerFrame size="lg" className="hidden aspect-square w-full max-w-96 p-4 md:block md:justify-self-end">
               <Glow tone="teal" className="-top-12 right-16 rotate-30" />
               <div className="relative size-full overflow-hidden rounded-media bg-sand">
                 <Image

@@ -126,7 +126,7 @@ async function TeamAction({ who }: { who: Awaited<ReturnType<typeof viewer>> }) 
   return (
     <>
       <UpgradeButton planId={planId} payer="organization" />
-      <p className={note}>For the active team. Billed monthly. Cancel any time.</p>
+      <p className={note}>For this team. Billed monthly.</p>
     </>
   );
 }

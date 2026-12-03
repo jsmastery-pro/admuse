@@ -183,7 +183,8 @@ export function NewChat({ usage }: { usage: Usage }) {
           />
           {usage.maxVariations < 4 && (
             <Tag tone="mint" size="sm">
-              4 with Pro
+              {/* Plan 19: in a team, 4 comes with the team's plan. */}
+              4 with {usage.for === "team" ? "Team" : "Pro"}
             </Tag>
           )}
         </div>
