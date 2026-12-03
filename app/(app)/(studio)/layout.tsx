@@ -9,7 +9,6 @@ import { ChatNav } from "@/components/studio/chat-nav";
 import { InlineError } from "@/components/studio/inline-error";
 import { ChatListSkeleton } from "@/components/studio/skeletons";
 import { StudioPanel } from "@/components/studio/studio-panel";
-import { TeamSwitcher } from "@/components/studio/team-switcher";
 import { getEntitlements, requireWorkspace } from "@/lib/auth";
 import { historySince } from "@/lib/entitlements";
 import { listChats } from "@/lib/data/chats";
@@ -55,19 +54,14 @@ export default function StudioLayout({ children }: LayoutProps<"/">) {
             </InlineError>
           </div>
           <Barcode value="ADMUSE-STUDIO-CHAT-HISTORY-2026" size="h-5 w-32" className="mt-4" />
-          <div className="mt-4 space-y-2 border-t border-line-soft pt-4">
-            {/* Plan 19: Personal or a team; the chats above are that workspace's. */}
-            <TeamSwitcher place="sidebar" />
+          <div className="mt-4 border-t border-line-soft pt-4">
+            {/* You, and the workspace the chats above belong to (Personal or a team), in one menu. */}
             <AccountMenu place="sidebar" />
           </div>
         </StudioPanel>
 
         <nav aria-label="Chats" className="flex flex-col gap-3 xl:hidden">
           <div className="w-full sm:w-56">{newChat}</div>
-          {/* Phones: the header has no room for the team switcher, so it sits here. */}
-          <div className="sm:hidden">
-            <TeamSwitcher place="sidebar" />
-          </div>
           <details className="group rounded-panel border border-line">
             <summary
               className={`flex cursor-pointer list-none items-center justify-between rounded-panel px-4 py-3 [&::-webkit-details-marker]:hidden ${recentLabel} ${focusRing}`}

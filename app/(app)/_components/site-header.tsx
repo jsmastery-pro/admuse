@@ -1,7 +1,6 @@
 import { Suspense } from "react";
 import { AppHeader, DecorativeBell, type HeaderSection } from "@/components/ui/app-header";
 import { InlineError } from "@/components/studio/inline-error";
-import { TeamSwitcher } from "@/components/studio/team-switcher";
 import { UsagePill, UsagePillSkeleton } from "@/components/studio/usage-pill";
 import { getEntitlements, requireWorkspace } from "@/lib/auth";
 import { getUsage } from "@/lib/data/usage";
@@ -42,10 +41,6 @@ export function SiteHeader({
             </Suspense>
           </InlineError>
           {bell && <DecorativeBell />}
-          {/* Plan 19: the team switcher sits in the studio sidebar from 1280 px, here below it. */}
-          <div className={accountMenu === "always" ? "hidden sm:flex" : "hidden sm:flex xl:hidden"}>
-            <TeamSwitcher place="header" />
-          </div>
           <div className={accountMenu === "always" ? "flex" : "flex xl:hidden"}>
             <AccountMenu place="header" />
           </div>
