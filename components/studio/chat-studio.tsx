@@ -7,12 +7,12 @@ import { Button, buttonStyles } from "@/components/ui/button";
 import { thinScrollbar } from "@/components/ui/styles";
 import { ImageTile } from "@/components/ui/image-tile";
 import { Tag } from "@/components/ui/tag";
-import { editAd, extendAd, selectAd, setHeadline } from "@/app/(app)/(studio)/actions";
+import { editAd, extendAd, generateMore, retryFailed, selectAd, setHeadline } from "@/app/(app)/(studio)/actions";
 import type { Ad, AdFormat, AssistantMessage, Chat, Message, Usage } from "@/lib/data/types";
 import { nameAds } from "@/lib/data/labels";
 import { checkHeadline, checkPrompt, cleanHeadline, PROMPT_MAX } from "@/lib/validation";
 import { AdTile } from "./ad-tile";
-import { Composer, NOT_CONNECTED } from "./composer";
+import { Composer } from "./composer";
 import { MessageBubble } from "./message-bubble";
 import { PreviewPanel, RESIZE_OPTIONS_ID } from "./preview-panel";
 import { statusLine } from "./status-line";
@@ -55,11 +55,21 @@ export function ChatStudio({ chat, usage }: ChatStudioProps) {
     () => chat.messages.filter((message): message is AssistantMessage => message.role === "assistant"),
     [chat],
   );
+  // After a press of Generate (or a Retry of failed ads) in this chat, the preview switches to
+  // the new round's first finished ad: the user just asked for those (plan 15).
+  const followRound = useRef(false);
   // A finished ad opens in the preview when nothing is picked yet, or when the preview still
   // shows the version it was made from (the server's auto-select does the same).
-  const liveReplies = useAdUpdates(replies, (ad) =>
-    setSelectedId((current) => (current === null || current === ad.parentId ? ad.id : current)),
-  );
+  const liveReplies = useAdUpdates(replies, (ad) => {
+    if (followRound.current && ad.action === "generate" && ad.parentId === null) {
+      followRound.current = false;
+      setSelectedId(ad.id);
+      // Remember it, as a click would (free; if it fails, the local pick stays).
+      selectAd({ chatId: chat.id, adId: ad.id }).catch(() => {});
+      return;
+    }
+    setSelectedId((current) => (current === null || current === ad.parentId ? ad.id : current));
+  });
   const messages = useMemo<Message[]>(() => {
     const byId = new Map(liveReplies.map((reply) => [reply.id, reply]));
     return chat.messages.map((message) => (message.role === "assistant" ? (byId.get(message.id) ?? message) : message));
@@ -101,6 +111,9 @@ export function ChatStudio({ chat, usage }: ChatStudioProps) {
   const fillKey = useRef<string | null>(null);
   const [extending, startExtending] = useTransition();
   const [extendError, setExtendError] = useState<string | null>(null);
+  // Retry failed has its own press key per reply, and its own state.
+  const retryKeys = useRef(new Map<string, string>());
+  const [retrying, startRetrying] = useTransition();
 
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLOListElement>(null);
@@ -119,11 +132,17 @@ export function ChatStudio({ chat, usage }: ChatStudioProps) {
     lastAssistant?.role === "assistant"
       ? statusLine(lastAssistant.ads, lastAssistant.action)
       : messages.length > 0
-        ? `Saved. ${NOT_CONNECTED}`
+        ? "Saved. Press Generate to make its ads."
         : "Nothing to preview yet.";
 
   const left = Math.max(0, usage.limit - usage.used);
-  const cost = mode === "generate" ? usage.maxVariations : 1;
+  // A round makes as many ads as the chat's first one, within the plan (the server decides; this
+  // number is only for the cost line).
+  const firstRound = chat.messages.find((m) => m.role === "assistant" && m.action === "generate");
+  const roundSize = Math.min(firstRound?.role === "assistant" ? firstRound.ads.length : 2, usage.maxVariations);
+  const cost = mode === "generate" ? roundSize : 1;
+  // Only the latest reply offers Retry: once retried, its new reply is the latest.
+  const lastReplyId = lastAssistant?.role === "assistant" ? lastAssistant.id : null;
   const canAfford = left >= cost;
 
   function showPreview() {
@@ -152,7 +171,28 @@ export function ChatStudio({ chat, usage }: ChatStudioProps) {
     else if (mode === "headline") setPrompt("");
     setError(null);
     setNotice(null);
+    // A different kind of request is a different press.
+    pressKey.current = null;
     inputRef.current?.focus();
+  }
+
+  /** Make a reply's failed ads again: new jobs, charged again; the failed ones stay (plan 15). */
+  function retry(reply: AssistantMessage) {
+    const key = retryKeys.current.get(reply.messageId) ?? crypto.randomUUID();
+    retryKeys.current.set(reply.messageId, key);
+    setError(null);
+    setNotice(null);
+    startRetrying(async () => {
+      try {
+        const result = await retryFailed({ chatId: chat.id, messageId: reply.messageId, idempotencyKey: key });
+        retryKeys.current.delete(reply.messageId); // answered: saved or refused, the next press is new
+        if ("error" in result) return setNotice(result.error);
+        if (reply.action === "generate") followRound.current = true;
+      } catch {
+        // The answer was lost; the key stays, so pressing again can't queue it twice.
+        setNotice("We couldn't reach AdMuse. Try again.");
+      }
+    });
   }
 
   function toggleResize(fromConversation = false) {
@@ -206,7 +246,22 @@ export function ChatStudio({ chat, usage }: ChatStudioProps) {
     if (mode === "generate") {
       const problem = checkPrompt(prompt);
       setError(problem);
-      setNotice(problem ? null : NOT_CONNECTED);
+      setNotice(null);
+      if (problem) return;
+      pressKey.current ??= crypto.randomUUID();
+      const round = { chatId: chat.id, prompt, idempotencyKey: pressKey.current };
+      startSending(async () => {
+        try {
+          const result = await generateMore(round);
+          pressKey.current = null; // answered: saved or refused, the next press is new
+          if ("error" in result) return setError(result.error);
+          followRound.current = true;
+          setPrompt("");
+        } catch {
+          // The answer was lost; the key stays, so pressing again can't charge twice.
+          setError("We couldn't reach AdMuse. Try again.");
+        }
+      });
       return;
     }
     if (!selected) return setError("Pick a finished ad first.");
@@ -295,9 +350,14 @@ export function ChatStudio({ chat, usage }: ChatStudioProps) {
                         </li>
                       ))}
                     </ul>
-                    {message.ads.some((ad) => ad.status === "failed") && (
-                      <Button size="sm" icon={RotateCcw} onClick={() => setNotice(NOT_CONNECTED)}>
-                        Retry failed
+                    {message.id === lastReplyId && message.ads.some((ad) => ad.status === "failed") && (
+                      <Button
+                        size="sm"
+                        icon={RotateCcw}
+                        onClick={() => retry(message)}
+                        disabled={retrying || sending || left < message.ads.filter((ad) => ad.status === "failed").length}
+                      >
+                        {retrying ? "Retrying…" : "Retry failed"}
                       </Button>
                     )}
                   </>

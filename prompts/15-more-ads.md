@@ -1,6 +1,6 @@
 # 15 · More ads in the same chat
 
-Status: review
+Status: built; the real check is the user's (they test the images)
 
 **Request:** "Why do i also get this issue of generating ads isn't connected yet" → "It should just be in same chat and allow creating or generating more images one after another and edit whichever they like, no?"
 
@@ -19,7 +19,7 @@ Inside a saved chat, Generate works: the user types new words, presses Generate,
 
 - **One chat, one photo, many rounds** because the chat is the product's working space: each round is a new `generate` Message whose jobs use the chat's upload Asset as their source. `photoAssetId` stays null on later rounds (no CHECK needs it), so the photo isn't repeated in the conversation.
 - **Round size = the chat's first round, capped by the plan** (Free 2; Pro what they chose, 2 or 4) because it keeps the composer as designed (no new pills) and respects the choice made when starting. The server decides it from the database; the browser's number is only for the cost line.
-- **Directions rotate across rounds** because the same two directions every time give Free users the same two looks. Round k, variation n gets direction `((k − 1) × size + n − 1) mod 4 + 1`: Free sees studio + lifestyle, then bold colour + low-key, then studio + lifestyle… Pro with 4 gets all four every round. Same keys and templates as today (`-v3` with insight, `-v2` without): no new direction version.
+- **New territories each round** (changed while building: plan 16 replaced the four fixed directions with creative territories). A round uses the current creative brief (`creative-v2`, plan 17) and puts territories the chat's earlier rounds already used last (`usedAngles` → `creativeAngles(key, size, used)`), so pressing Generate again brings new ideas until every territory has had a turn. Same press key, same territories (invariant 3).
 - **The insight is read again from the photo** (`confirmUpload`: one free Admin API read, before the transaction). If Cloudinary doesn't answer, the round uses `-v2` rather than failing (plan 14's rule: degrade, never block).
 - **Retry = new jobs, never re-opened ones** because status only moves forward (invariant 4) and a failed job's refund is already final. Retry saves a new Message copying the failed reply's action, text and source, with one job per failed ad: generate jobs copy their saved prompt and direction exactly; edit jobs re-derive their request with the new press key (`editRequest`). Charged per job like the original.
 - **The preview switches to the new round** when its first ad finishes (client, saved with `selectAd`), because the user just asked for those. The server's auto-select rule (plan 09) stays as it is.
@@ -83,5 +83,17 @@ Inside a saved chat, Generate works: the user types new words, presses Generate,
 - The studio direction's all-black result (plans 08, 14) can come back in a round and is charged as a success until the result-check plan.
 
 ## Result
+
+- `lib/data/rounds.ts`: `chatPhoto`, `queueRound`, `queueRetry` (one transaction each: tombstone check → Message with its unique key → `charge()` → jobs → chat bumped; a repeat key returns the queued jobs, charges nothing).
+- `app/(app)/(studio)/actions.ts`: `generateMore` (chat photo → `confirmUpload` + cached insight before the transaction; no insight if Cloudinary fails) and `retryFailed`. `check:auth`: 10 actions, all start with `requireUserId()`.
+- Studio: Generate in a chat calls `generateMore`; the cost line shows the round size; the preview switches to the new round's first finished ad (saved with `selectAd`); Retry failed calls `retryFailed` and shows only on the latest reply (once retried, the new reply is the latest, so a second press can't queue the same ads twice). `NOT_CONNECTED` removed; a chat with no replies says "Saved. Press Generate to make its ads."
+- Retry: Generate jobs copy their saved prompt and direction; Edit, Background and Remove derive their request again from the original words with the new press key.
+- Checks: lint, typecheck, `npm test` (63), build, `check:db` (all passed), `check:credits` (32 cases, 12 new: round charged once on a repeat, over-limit writes nothing, someone else's chat and reply not found, sample refused, round size copies the first round within the plan, new territories, retry copies prompts and leaves failed rows failed, failed Edit retried on the same version, ledgers balance).
+- Not run, by the user's choice: the real round (2 generations) and the browser checks at 1440 and 390 px.
+
+## What we learned
+
+- Plans written before a redesign need their decisions re-read when built: the rotation of fixed directions no longer existed, so "rotate" became "prefer unused territories".
+- React Compiler's lint refuses a callback that calls a component function declared later; set state and call the server action directly instead.
 
 ## What we learned

@@ -535,7 +535,7 @@ async function prompts() {
     );
     report(new Set(jobs.map((job) => job.prompt)).size === 4, "Four variations get four different prompts", "4 distinct");
     report(
-      jobs.every((job) => job.prompt?.startsWith("Create a finished, original print advertisement for the product shown in [1].") && job.prompt.includes("Client brief: summer perfume ad.")),
+      jobs.every((job) => job.prompt?.startsWith("Create a finished, original print advertisement for the product shown in [1]:") && job.prompt.includes("Client brief: summer perfume ad.")),
       "Every prompt starts with the creative brief and carries the user's words, tidied",
       "Client brief: summer perfume ad.",
     );

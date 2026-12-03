@@ -6,7 +6,8 @@
  * UPDATE (`used + cost <= limit`) in the transaction that saves its jobs, and every repeat
  * collides on a unique index before it pays. These cases attack that from every side:
  * the limit's edge, the same press twice and five times at once, five different presses
- * at once for Generate, Edit and the 16:9 fill, and refunds. After each case the ledger
+ * at once for Generate, Edit and the 16:9 fill, refunds, and (plan 15) more rounds and Retry
+ * in a saved chat. After each case the ledger
  * must balance: `used` equals the cost of the month's jobs that haven't failed.
  *
  * Each case uses its own throwaway users and deletes them at the end (foreign keys cascade).
@@ -17,6 +18,8 @@ import { prisma } from "@/lib/prisma";
 import { createChatWithPhoto } from "@/lib/data/chats";
 import { queueEdit } from "@/lib/data/edits";
 import { queueFill } from "@/lib/data/renditions";
+import { queueRetry, queueRound } from "@/lib/data/rounds";
+import { PLACEHOLDER_PREFIX } from "@/lib/data/placeholders";
 import { monthOf } from "@/lib/data/usage";
 import { claim, complete, fail } from "@/lib/jobs/transitions";
 import { entitlementsFrom } from "@/lib/entitlements";
@@ -287,6 +290,147 @@ async function variationCaps() {
   });
 }
 
+/* Plan 15: more rounds and Retry in a saved chat. */
+
+const round = (userId: string, chatId: string, limit: number, maxVariations = 2, idempotencyKey: string = randomUUID()) =>
+  queueRound(userId, { chatId, prompt: "Autumn, cosy", idempotencyKey, limit, maxVariations, insight: null });
+
+async function rounds() {
+  const user = newUser();
+  const other = newUser();
+  await run("rounds", [user, other], async () => {
+    await startAt(user, 0);
+    const chat = await generate(user, 10, 2);
+    if (!chat.ok) throw new Error(chat.reason);
+    const key = randomUUID();
+    const first = await round(user, chat.chatId, 10, 2, key);
+    const second = await round(user, chat.chatId, 10, 2, key);
+    const messages = await prisma.message.count({ where: { userId: user, chatId: chat.chatId } });
+    report(
+      first.ok && !first.repeat && first.jobIds.length === 2 && second.ok && second.repeat && messages === 2 && (await usedIn(user)) === 4,
+      "(l) a round in a saved chat: 2 jobs, charged 2; the same press again charges nothing",
+      `jobs ${first.ok ? first.jobIds.length : first.reason}, repeat=${second.ok && second.repeat}, messages ${messages}, used ${await usedIn(user)}`,
+    );
+
+    const jobs = await prisma.generation.findMany({ where: { userId: user, chatId: chat.chatId }, orderBy: [{ createdAt: "asc" }, { id: "asc" }], select: { prompt: true, sourceAssetId: true, messageId: true } });
+    const photo = await prisma.asset.findFirstOrThrow({ where: { userId: user, chatId: chat.chatId, kind: "upload" }, select: { id: true } });
+    const firstPrompts = new Set(jobs.slice(0, 2).map((job) => job.prompt));
+    const newMessage = await prisma.message.findFirstOrThrow({ where: { id: jobs[2].messageId! }, select: { photoAssetId: true, sourceAssetId: true, text: true } });
+    report(
+      jobs.length === 4 && jobs.every((job) => job.sourceAssetId === photo.id) && jobs.slice(2).every((job) => !firstPrompts.has(job.prompt)) &&
+        newMessage.photoAssetId === null && newMessage.sourceAssetId === null && newMessage.text === "Autumn, cosy",
+      "(l) the round uses the chat's photo, new territories, and a message without the photo",
+      `jobs ${jobs.length}, message text "${newMessage.text}"`,
+    );
+
+    await prisma.usageMonth.update({ where: { userId_month: { userId: user, month: MONTH } }, data: { used: 9 } });
+    const before = await prisma.message.count({ where: { userId: user } });
+    const over = await round(user, chat.chatId, 10);
+    report(
+      !over.ok && over.reason === "over_limit" && (await prisma.message.count({ where: { userId: user } })) === before && (await usedIn(user)) === 9,
+      "(m) a round that doesn't fit is refused and writes nothing",
+      `${over.ok ? "ok" : over.reason}, used ${await usedIn(user)}`,
+    );
+    await prisma.usageMonth.update({ where: { userId_month: { userId: user, month: MONTH } }, data: { used: 4 } });
+
+    await startAt(other, 0);
+    const foreign = await round(other, chat.chatId, 10);
+    report(
+      !foreign.ok && foreign.reason === "not_found" && (await usedIn(other)) === 0,
+      "(n) someone else's chat is not found, and charges nothing",
+      `${foreign.ok ? "ok" : foreign.reason}, their used ${await usedIn(other)}`,
+    );
+    const ledger = await balanced(user, 0);
+    report(ledger.ok, "(j) ledger balances after rounds", ledger.detail);
+  });
+}
+
+async function roundSizes() {
+  const user = newUser();
+  await run("round sizes", [user], async () => {
+    await startAt(user, 0);
+    const pro = await generate(user, 200, 4);
+    const free = await generate(user, 200, 2);
+    if (!pro.ok || !free.ok) throw new Error("fixture");
+    const capped = await round(user, pro.chatId, 200, 2); // a Pro chat of 4, now on Free
+    const kept = await round(user, free.chatId, 200, 4); // a chat of 2, now on Pro
+    report(
+      capped.ok && capped.jobIds.length === 2 && kept.ok && kept.jobIds.length === 2,
+      "(o) a round copies the first round's size, capped by the plan",
+      `4 on a 2-cap → ${capped.ok ? capped.jobIds.length : capped.reason}; 2 on a 4-cap → ${kept.ok ? kept.jobIds.length : kept.reason}`,
+    );
+
+    const sample = await createChatWithPhoto(user, {
+      photo: { ...photo(user), publicId: `${PLACEHOLDER_PREFIX}check/${randomUUID()}` },
+      prompt: "Sample",
+      variations: 2,
+      idempotencyKey: randomUUID(),
+      limit: 200,
+    });
+    if (!sample.ok) throw new Error("fixture: sample");
+    const used = await usedIn(user);
+    const refused = await round(user, sample.chatId, 200);
+    report(
+      !refused.ok && refused.reason === "sample" && (await usedIn(user)) === used,
+      "(n) a sample chat can't make a new round",
+      `${refused.ok ? "ok" : refused.reason}`,
+    );
+  });
+}
+
+async function retries() {
+  const user = newUser();
+  await run("retries", [user], async () => {
+    await startAt(user, 0);
+    const chat = await generate(user, 10, 2);
+    if (!chat.ok) throw new Error(chat.reason);
+    const [a, b] = chat.jobIds;
+    const messageId = (await prisma.generation.findUniqueOrThrow({ where: { id: a }, select: { messageId: true } })).messageId!;
+
+    const nothing = await queueRetry(user, { chatId: chat.chatId, messageId, idempotencyKey: randomUUID(), limit: 10 });
+    report(!nothing.ok && nothing.reason === "nothing_failed", "(p) Retry with nothing failed is refused", nothing.ok ? "ok" : nothing.reason);
+
+    await claim(user, a);
+    await fail(user, a, "refused: check");
+    const afterFail = await usedIn(user);
+    const key = randomUUID();
+    const first = await queueRetry(user, { chatId: chat.chatId, messageId, idempotencyKey: key, limit: 10 });
+    const again = await queueRetry(user, { chatId: chat.chatId, messageId, idempotencyKey: key, limit: 10 });
+    const original = await prisma.generation.findUniqueOrThrow({ where: { id: a }, select: { status: true, prompt: true, direction: true } });
+    const copy = first.ok ? await prisma.generation.findUniqueOrThrow({ where: { id: first.jobIds[0] }, select: { prompt: true, direction: true, status: true } }) : null;
+    report(
+      first.ok && first.jobIds.length === 1 && again.ok && again.repeat && afterFail === 1 && (await usedIn(user)) === 2 &&
+        original.status === "failed" && copy?.prompt === original.prompt && copy?.direction === original.direction && copy?.status === "queued",
+      "(p) Retry queues one new job per failed ad with the same prompt, charged once; the failed one stays failed",
+      `used ${afterFail} → ${await usedIn(user)}, repeat=${again.ok && again.repeat}, original ${original.status}, b untouched=${b !== undefined}`,
+    );
+
+    // A failed Edit is retried as a new press: its request is derived again.
+    const { chatId, adId } = await finishedAd(user);
+    const edit = await queueEdit(user, { chatId, adId, action: "edit", text: "warmer light", idempotencyKey: randomUUID(), limit: 100 });
+    if (!edit.ok) throw new Error(edit.reason);
+    await claim(user, edit.jobIds[0]);
+    await fail(user, edit.jobIds[0], "refused: check");
+    const editMessage = (await prisma.generation.findUniqueOrThrow({ where: { id: edit.jobIds[0] }, select: { messageId: true } })).messageId!;
+    const retried = await queueRetry(user, { chatId, messageId: editMessage, idempotencyKey: randomUUID(), limit: 100 });
+    const job = retried.ok ? await prisma.generation.findUniqueOrThrow({ where: { id: retried.jobIds[0] }, select: { action: true, prompt: true, sourceAssetId: true, message: { select: { text: true, sourceAssetId: true } } } }) : null;
+    report(
+      retried.ok && job?.action === "edit" && job.prompt?.includes("Requested change: warmer light.") === true && job.message?.text === "warmer light" && job.message.sourceAssetId === job.sourceAssetId,
+      "(p) a failed Edit is retried on the same version with the same words",
+      retried.ok ? `edit job, message "${job?.message?.text}"` : retried.reason,
+    );
+
+    const foreign = newUser();
+    await startAt(foreign, 0);
+    const stolen = await queueRetry(foreign, { chatId: chat.chatId, messageId, idempotencyKey: randomUUID(), limit: 10 });
+    await prisma.user.deleteMany({ where: { id: foreign } });
+    report(!stolen.ok && stolen.reason === "not_found", "(n) Retry on someone else's reply is not found", stolen.ok ? "ok" : stolen.reason);
+
+    const ledger = await balanced(user, 0);
+    report(ledger.ok, "(j) ledger balances after retries", ledger.detail);
+  });
+}
+
 async function main() {
   await limitEdge();
   await doubleClick();
@@ -297,6 +441,9 @@ async function main() {
   await refunds();
   await refundToChargedMonth();
   await variationCaps();
+  await rounds();
+  await roundSizes();
+  await retries();
   console.log(failures === 0 ? "\ncheck:credits ok" : `\ncheck:credits: ${failures} failed`);
   process.exitCode = failures === 0 ? 0 : 1;
 }

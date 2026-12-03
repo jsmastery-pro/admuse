@@ -2,7 +2,7 @@
 
 /**
  * The studio's server actions: new chat (plan 06), edits and selection (plan 09),
- * headlines and the 16:9 fill (plan 10).
+ * headlines and the 16:9 fill (plan 10), more ads and Retry in a saved chat (plan 15).
  * Server actions are public endpoints: each
  * one checks the user first, validates its input, then scopes everything by userId.
  * `npm run check:auth` proves the first part.
@@ -20,6 +20,7 @@ import { ensureInsight } from "@/lib/cloudinary/vision";
 import { createChatWithPhoto } from "@/lib/data/chats";
 import { queueEdit, saveHeadline, selectAd as saveSelection } from "@/lib/data/edits";
 import { queueFill } from "@/lib/data/renditions";
+import { chatPhoto, queueRetry, queueRound } from "@/lib/data/rounds";
 import { EDIT_ACTIONS, hasUsableWords } from "@/lib/actions/edit";
 import { runJobs } from "@/lib/jobs/run";
 import type { Entitlements } from "@/lib/entitlements";
@@ -163,6 +164,81 @@ export async function editAd(input: z.input<typeof EditAdInput>): Promise<{ ok: 
   const { jobIds } = saved;
   if (jobIds.length > 0) after(() => runJobs(userId, jobIds));
   // The chat page re-renders with the new message; the sidebar re-sorts (updatedAt).
+  refresh();
+  return { ok: true };
+}
+
+const GenerateMoreInput = z.object({
+  chatId: z.uuid(),
+  prompt: z.string().trim().min(1).max(PROMPT_MAX).refine((words) => cleanBrief(words).length > 0),
+  idempotencyKey: z.uuid(),
+});
+
+const ROUND_PROBLEMS = {
+  not_found: "We couldn't find this chat's photo. Start a new chat.",
+  sample: "Sample chats can't make new ads.",
+  account_deleted: "This account is being deleted.",
+  nothing_failed: "Nothing here failed.",
+} as const;
+
+/**
+ * Generate again in a saved chat (plan 15): read the chat's photo [database], confirm it and
+ * read its cached insight with Cloudinary [network, before the transaction, invariant 5],
+ * save the round and its charge [transaction], then run the jobs in `after()` [network].
+ * The round's size comes from the database (the chat's first round, within the plan).
+ * If Cloudinary can't answer, the round still goes ahead without the insight (plan 14's
+ * rule: degrade, never block); the jobs themselves will fail and refund if the photo is gone.
+ */
+export async function generateMore(input: z.input<typeof GenerateMoreInput>): Promise<{ ok: true } | { error: string }> {
+  const userId = await requireUserId();
+  const parsed = GenerateMoreInput.safeParse(input);
+  if (!parsed.success) return { error: "Describe the ad first." };
+  const { chatId, prompt, idempotencyKey } = parsed.data;
+  const entitlements = await getEntitlements();
+
+  const photo = await chatPhoto(userId, chatId);
+  if (!photo) return { error: ROUND_PROBLEMS.not_found };
+  if (photo.sample) return { error: ROUND_PROBLEMS.sample };
+  const confirmed = await confirmUpload(userId, photo.publicId);
+  const insight = confirmed.ok ? await ensureInsight(confirmed.photo) : null;
+
+  const saved = await queueRound(userId, {
+    chatId,
+    prompt,
+    idempotencyKey,
+    limit: entitlements.generationsPerMonth,
+    maxVariations: entitlements.maxVariations,
+    insight,
+  });
+  if (!saved.ok) return { error: saved.reason === "over_limit" ? overLimit(entitlements) : ROUND_PROBLEMS[saved.reason] };
+
+  const { jobIds } = saved;
+  if (jobIds.length > 0) after(() => runJobs(userId, jobIds));
+  // The chat re-renders with the new message; the sidebar re-sorts and the usage pill updates.
+  refresh();
+  return { ok: true };
+}
+
+const RetryInput = z.object({ chatId: z.uuid(), messageId: z.uuid(), idempotencyKey: z.uuid() });
+
+/**
+ * Retry a reply's failed ads (plan 15): new jobs under a new message, charged again
+ * [transaction], run in `after()` [network]. The failed ones stay failed (invariant 4).
+ */
+export async function retryFailed(input: z.input<typeof RetryInput>): Promise<{ ok: true } | { error: string }> {
+  const userId = await requireUserId();
+  const parsed = RetryInput.safeParse(input);
+  if (!parsed.success) return { error: "That reply isn't available." };
+
+  const entitlements = await getEntitlements();
+  const saved = await queueRetry(userId, { ...parsed.data, limit: entitlements.generationsPerMonth });
+  if (!saved.ok) {
+    if (saved.reason === "over_limit") return { error: overLimit(entitlements) };
+    return { error: saved.reason === "not_found" ? "That reply isn't available." : ROUND_PROBLEMS[saved.reason] };
+  }
+
+  const { jobIds } = saved;
+  if (jobIds.length > 0) after(() => runJobs(userId, jobIds));
   refresh();
   return { ok: true };
 }

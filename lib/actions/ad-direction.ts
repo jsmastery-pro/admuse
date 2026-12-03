@@ -336,24 +336,29 @@ function fillInsight(direction: Direction, insight: ProductInsight): Direction {
 
 /** Where a saved ad kept its headline space, or null for a key we don't know (or none). */
 export function headlineSpace(key: string | null): HeadlineSpace | null {
-  if (key === CREATIVE_KEY) return "top";
+  if (isCreativeKey(key)) return "top";
   return key && Object.hasOwn(DIRECTIONS, key) ? DIRECTIONS[key].headlineSpace : null;
 }
 
 /* Creative ads (Generate, from plan 16): no fixed looks. The image model is briefed as an art
    director that invents one concept per ad and designs the whole ad, type included. We fix
    only what must never vary: the exact product, legible correctly spelled type, no invented
-   claims. Same rule as above: once used, this text is never edited; a change is creative-v2. */
+   claims. Same rule as above: once used, a brief's text and its angles are never edited; a
+   change is a new version (creative-v1 in plan 16, creative-v2 in plan 17). */
 
-/** The key saved on every Generate job made with the creative brief. */
-export const CREATIVE_KEY = "creative-v1";
+/** The key of plan 16's first creative brief. Saved jobs keep it; new jobs use `CREATIVE_KEY`. */
+export const CREATIVE_V1_KEY = "creative-v1";
 
-/**
- * Ways into an idea, not looks: each ad in a round starts from a different one, so the ads
- * differ, and the model invents the concept itself. The brief always comes first.
- * Append only (saved prompts quote them); order matters for `creativeAngles`.
- */
-export const CREATIVE_ANGLES = [
+/** The key saved on every new Generate job: the current creative brief (plan 17). */
+export const CREATIVE_KEY = "creative-v2";
+
+/** Is this a creative brief's key (any version)? */
+export function isCreativeKey(key: string | null): boolean {
+  return key === CREATIVE_V1_KEY || key === CREATIVE_KEY;
+}
+
+/** creative-v1's starting points (plan 16). Saved creative-v1 prompts quote them; never edit. */
+export const CREATIVE_ANGLES_V1 = [
   "a surprising visual metaphor for what the product does or how it makes people feel",
   "a bold editorial still life, art-directed like a fashion magazine spread",
   "a cinematic scene that tells a small story with the product at its heart",
@@ -369,10 +374,36 @@ export const CREATIVE_ANGLES = [
 ] as const;
 
 /**
- * The angles for one press of Generate: `count` different ones, shuffled by the press key.
- * The same press (a retry) gets the same angles; a new press gets a new mix.
+ * creative-v2's creative territories (plan 17): ways into an idea, not looks. Each ad in a
+ * round starts from a different one, and the model invents the concept itself; the brief
+ * always leads. Named and concrete, so the model reaches for a real advertising technique.
+ * Append only (saved prompts quote them); order matters for `creativeAngles`.
  */
-export function creativeAngles(idempotencyKey: string, count: number): string[] {
+export const CREATIVE_ANGLES = [
+  "visual metaphor: the benefit shown as one unexpected image, the way the best print ads say it without explaining",
+  "editorial still life: a sculptural, fashion-magazine arrangement with bold styling and a confident palette",
+  "cinematic story: a single frame from a film in which the product is the turning point",
+  "scale play: the product monumental in a real landscape or city, or tiny in a giant world",
+  "the decisive moment: a high-speed frozen instant (a splash, burst, leap or gust) that shows what the product does",
+  "graphic pop: flat fields of bold colour, strong geometric shapes and hard light, like a modernist poster",
+  "luxury set: rich materials such as stone, silk, velvet, glass or brushed metal, under dramatic sculpted light",
+  "photographic surrealism: an impossible but believable scene, like a dream shot on film",
+  "real life, elevated: the product in a vivid real place where the people who love it spend their time, lit like a campaign",
+  "bold minimalism: one striking colour, one idea and vast negative space",
+  "origin world: a world built from the product's ingredients, materials, origin or the sensation it gives",
+  "culture and attitude: street-campaign energy with saturated colour, motion and swagger",
+  "nature as the stage: an extraordinary natural setting (water, ice, desert, flowers or sky) that echoes the product's character",
+  "type-led idea: a big, bold headline that plays with the product, sitting behind it, around it or shaped by it",
+  "striking contrast: a juxtaposition or split image that makes the product's appeal obvious at a glance",
+] as const;
+
+/**
+ * The angles for one press of Generate: `count` different ones, shuffled by the press key.
+ * The same press (a retry) gets the same angles; a new press gets a new mix. `used` (plan 17):
+ * territories this chat's earlier rounds already had go last, so "generate more" brings new
+ * ideas until every territory has had a turn.
+ */
+export function creativeAngles(idempotencyKey: string, count: number, used: readonly string[] = []): string[] {
   if (!Number.isInteger(count) || count < 1 || count > CREATIVE_ANGLES.length) {
     throw new Error(`count must be 1 to ${CREATIVE_ANGLES.length}`);
   }
@@ -387,25 +418,38 @@ export function creativeAngles(idempotencyKey: string, count: number): string[] 
     t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-  const pool = [...CREATIVE_ANGLES];
+  const pool: string[] = [...CREATIVE_ANGLES];
   for (let i = pool.length - 1; i > 0; i--) {
     const j = Math.floor(next() * (i + 1));
     [pool[i], pool[j]] = [pool[j], pool[i]];
   }
-  return pool.slice(0, count);
+  const fresh = pool.filter((angle) => !used.includes(angle));
+  const again = pool.filter((angle) => used.includes(angle));
+  return [...fresh, ...again].slice(0, count);
 }
 
+/** The current territories these saved prompts already used (to pass to `creativeAngles`). */
+export function usedAngles(prompts: readonly (string | null)[]): string[] {
+  return CREATIVE_ANGLES.filter((angle) => prompts.some((prompt) => prompt?.includes(angle)));
+}
+
+type CreativeParts = { brief: string; angle: string; product: string; colours: string; materials: string };
+
 /**
- * The full Generate prompt for one ad (`creative-v1`). `[1]` is the product photo. With a
- * product insight (plan 14) the product is named, which helps the model keep it exact.
+ * The creative briefs, by version. Never edited once used; `CREATIVE_FRAME` picks the current one.
+ *
+ * Version 1 (plan 16): an art director, a starting point, real advertising, the exact product,
+ * designed type.
+ *
+ * Version 2 (plan 17): the same rules, written as a creative process. The model first finds the
+ * one product truth for this brief, then one simple, unexpected idea for it, then executes it
+ * with named craft: palette, light, set, composition, finish. Copy is asked for as an idea (a
+ * twist or a promise, never a caption of the picture) and set like a designer would. It names
+ * the clichés that make AI ads look generic (empty backgrounds, floating particles, bokeh,
+ * stock staging) and asks for a full-bleed page, so no mock-up frames or borders.
  */
-export function creativePrompt(userWords: string, angle: string, insight?: ProductInsight | null): string {
-  const brief = cleanBrief(userWords);
-  if (!brief) throw new Error("the brief is empty");
-  const product = insight ? `the ${insight.product} shown in [1]` : "the product shown in [1]";
-  const colours = insight?.colours.length ? `, colours (${listWords(insight.colours)})` : ", colours";
-  const materials = insight?.materials.length ? `, materials (${listWords(insight.materials)})` : ", materials";
-  const prompt = [
+const CREATIVE_FRAMES = {
+  1: ({ brief, angle, product, colours, materials }: CreativeParts) => [
     `Create a finished, original print advertisement for ${product}.`,
     `Client brief: ${brief}.`,
     "Act as the art director of a top creative agency: invent one strong, specific concept for this product and this brief, then execute it as a polished, award-worthy ad.",
@@ -414,7 +458,38 @@ export function creativePrompt(userWords: string, angle: string, insight?: Produ
     `Product: use the exact product from [1], with the same shape, proportions${colours}${materials}, details and markings; do not redesign, recolour, add to or distort it. Show it whole, sharp and beautifully lit, at a size that dominates the ad.`,
     "Typography: design a short, compelling headline of two to five words, and if it helps one short supporting line, into the layout the way a professional ad would, in clean, legible type that is spelled perfectly. Write the words for this product and brief only; no prices, numbers, specifications, certifications, brand names or logos unless they are in the brief or already on the product in [1].",
     "Finish: photorealistic, premium, richly detailed, magazine-quality, in portrait format.",
-  ].join("\n");
+  ],
+  2: ({ brief, angle, product, colours, materials }: CreativeParts) => [
+    `Create a finished, original print advertisement for ${product}: one portrait magazine page, crafted to the standard of award-winning campaigns from the world's best creative agencies.`,
+    `Client brief: ${brief}.`,
+    "Think like the creative director before anything is drawn: find the single most compelling truth about this product for this brief (what it does, how it makes people feel, who it is for), then turn it into one simple, unexpected visual idea that a reader gets in two seconds and remembers. One idea, executed boldly and with wit; never generic.",
+    `Creative territory for this ad: ${angle}. The brief leads; use the territory to make the idea distinctive.`,
+    "Art direction: a fully designed image, never a plain product shot, catalogue photo or product on an empty background. A deliberate colour palette that complements the product's own colours; lighting with intent and mood; purposeful props, textures and set design that carry the idea; real depth; and a confident composition with one clear focal point and clean space for the type. Every element earns its place: no clutter, no random floating particles, no generic bokeh, no stock-photo staging.",
+    `Product: the hero is the exact product from [1], with the same shape, proportions${colours}${materials}, details and markings. Do not redesign, recolour, relabel, add to or distort it. Show it whole, sharp and beautifully lit, large and unmistakable, with physically accurate shadows, reflections and contact with its surroundings; show it more than once only if the idea truly needs it.`,
+    "Copy and typography: write one short, clever headline of two to five words that lands the idea (a twist, a promise or a play on words, never a caption of the picture), and at most one short supporting line. Set it like a senior designer: a typeface that suits the product's personality, strong contrast in size and weight, clear hierarchy, generous spacing, integrated with the image rather than pasted on, never covering the product, perfectly spelled and fully legible.",
+    "Write only copy for this product and brief: no prices, numbers, specifications, claims, certifications, brand names, logos, web addresses or calls to action unless they are in the brief or already on the product in [1], and no other text anywhere.",
+    "Finish: photorealistic and premium, shot like a high-end campaign photograph with precise focus and a refined colour grade, richly detailed, magazine-quality, full-bleed portrait format, with no borders, mock-up frames or watermarks.",
+  ],
+} as const;
+
+/** The creative brief new Generate jobs use (`CREATIVE_KEY`). */
+const CREATIVE_FRAME = 2 satisfies keyof typeof CREATIVE_FRAMES;
+
+/**
+ * The full Generate prompt for one ad (the current creative brief, `CREATIVE_KEY`). `[1]` is
+ * the product photo. With a product insight (plan 14) the product is named, which helps the
+ * model keep it exact.
+ */
+export function creativePrompt(userWords: string, angle: string, insight?: ProductInsight | null): string {
+  const brief = cleanBrief(userWords);
+  if (!brief) throw new Error("the brief is empty");
+  const prompt = CREATIVE_FRAMES[CREATIVE_FRAME]({
+    brief,
+    angle,
+    product: insight ? `the ${insight.product} shown in [1]` : "the product shown in [1]",
+    colours: insight?.colours.length ? `, colours (${listWords(insight.colours)})` : ", colours",
+    materials: insight?.materials.length ? `, materials (${listWords(insight.materials)})` : ", materials",
+  }).join("\n");
   if (prompt.length > SENT_PROMPT_MAX) throw new Error(`prompt is over ${SENT_PROMPT_MAX} characters`);
   return prompt;
 }
