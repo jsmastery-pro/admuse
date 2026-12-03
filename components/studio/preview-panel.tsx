@@ -265,7 +265,7 @@ function Strip({ title, children }: { title: string; children: React.ReactNode }
     <div className="shrink-0 space-y-2">
       <p className="text-center font-display text-xs font-semibold uppercase tracking-label text-ink-muted">{title}</p>
       {/* 6 px of padding: the selected tile's ring and offset (5 px) would be clipped by the scroller. */}
-      <ul className={cx("-m-1.5 flex justify-center-safe gap-3 overflow-x-auto p-1.5", thinScrollbar)} aria-label={title}>
+      <ul className={cx("relative -m-1.5 flex justify-center-safe gap-3 overflow-x-auto p-1.5", thinScrollbar)} aria-label={title}>
         {children}
       </ul>
     </div>

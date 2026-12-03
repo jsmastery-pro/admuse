@@ -46,7 +46,7 @@ export default function StudioLayout({ children }: LayoutProps<"/">) {
         <StudioPanel label="Chats" className="hidden xl:block" innerClassName="flex flex-col">
           {newChat}
           <h2 className={`mt-8 border-b border-line-soft pb-3 ${recentLabel}`}>Recent</h2>
-          <div className={`-mx-2 mt-2 min-h-0 flex-1 overflow-y-auto px-2 ${thinScrollbar}`}>
+          <div className={`relative -mx-2 mt-2 min-h-0 flex-1 overflow-y-auto px-2 ${thinScrollbar}`}>
             <InlineError message="Couldn't load your chats.">
               <Suspense fallback={<ChatListSkeleton />}>
                 <RecentChats />

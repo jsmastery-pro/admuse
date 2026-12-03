@@ -45,7 +45,7 @@ export function Composer({
         event.preventDefault();
         if (!disabled) onSubmit();
       }}
-      className="space-y-4"
+      className="flex flex-col gap-4"
     >
       <Input
         ref={inputRef}
@@ -62,7 +62,9 @@ export function Composer({
         trailing={<IconButton type="submit" icon={SendHorizontal} label="Send" bordered={false} disabled={disabled} />}
       />
       {children}
-      <p role="status" className="min-h-5 text-sm text-ink-muted">
+      {/* Always rendered, so screen readers hear a new notice; takes no space while empty, so the
+          composer sits at the bottom of its panel. */}
+      <p role="status" className="text-sm text-ink-muted empty:-mt-4">
         {notice}
       </p>
     </form>

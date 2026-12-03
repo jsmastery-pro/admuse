@@ -308,7 +308,9 @@ export function ChatStudio({ chat, usage }: ChatStudioProps) {
           AI product ad generator
         </Tag>
 
-        <ol ref={listRef} className={`-mx-1 space-y-6 px-1 xl:min-h-0 xl:flex-1 xl:overflow-y-auto ${thinScrollbar}`}>
+        {/* `relative`: a scroll box must contain its absolutely positioned children (each bubble's
+            screen-reader label), or they escape it and make the whole page scroll. */}
+        <ol ref={listRef} className={`relative -mx-1 space-y-6 px-1 xl:min-h-0 xl:flex-1 xl:overflow-y-auto ${thinScrollbar}`}>
           {messages.map((message) =>
             message.role === "user" ? (
               <MessageBubble key={message.id} role="user" createdAt={message.createdAt}>

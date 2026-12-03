@@ -149,7 +149,7 @@ export function NewChat({ usage }: { usage: Usage }) {
 
   return (
     <div className="grid gap-4 md:grid-cols-2 xl:min-h-0 xl:grid-cols-[1fr_30rem] xl:grid-rows-[minmax(0,1fr)]">
-      <StudioPanel label="New chat" innerClassName={`flex flex-col gap-5 xl:overflow-y-auto ${thinScrollbar}`}>
+      <StudioPanel label="New chat" innerClassName={`relative flex flex-col gap-5 xl:overflow-y-auto ${thinScrollbar}`}>
         <Tag tone="sand" icon={Zap} className="self-start">
           AI product ad generator
         </Tag>
