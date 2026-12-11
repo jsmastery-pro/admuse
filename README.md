@@ -149,7 +149,7 @@ Open [http://localhost:3000](http://localhost:3000) in your browser to view the 
 
 ## <a name="links">🔗 Assets</a>
 
-Assets and snippets used in the project can be found in the **[video kit][(](https://jsmastery.com/video-kit/40132ff2-4ab8-47a7-9539-70ead4013821))**.
+Assets and snippets used in the project can be found in the **[video kit](https://jsmastery.com/video-kit/40132ff2-4ab8-47a7-9539-70ead4013821)**.
 
 <a href="https://jsmastery.com/video-kit/40132ff2-4ab8-47a7-9539-70ead4013821" target="_blank">
   <img src="public/readme/readme-videokit.webp" alt="Video Kit Banner">
